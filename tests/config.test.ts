@@ -1,0 +1,67 @@
+import { describe, expect, it } from 'vitest';
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { parseConfig, loadConfig } from '../src/config.js';
+
+const VALID = `
+flows:
+  plan-exec:
+    steps:
+      - role: plan
+        provider: claude
+        model: opus
+        gate: true
+      - role: execute
+        provider: codex
+        qa: { ask: plan, max_rounds: 3 }
+rules:
+  - match: { role: execute, paths: ["server/**"] }
+    use: { provider: claude, model: sonnet }
+`;
+
+describe('parseConfig', () => {
+  it('parses a valid config', () => {
+    const cfg = parseConfig(VALID);
+    expect(cfg.flows['plan-exec'].steps).toHaveLength(2);
+    expect(cfg.flows['plan-exec'].steps[0].gate).toBe(true);
+    expect(cfg.flows['plan-exec'].steps[1].qa).toEqual({ ask: 'plan', max_rounds: 3 });
+    expect(cfg.rules[0].use.model).toBe('sonnet');
+  });
+
+  it('rejects unknown providers', () => {
+    expect(() => parseConfig('flows:\n  f:\n    steps:\n      - role: plan\n        provider: gemini\n')).toThrow(/provider/i);
+  });
+
+  it('defaults rules to empty array', () => {
+    const cfg = parseConfig('flows:\n  f:\n    steps:\n      - role: plan\n        provider: claude\n');
+    expect(cfg.rules).toEqual([]);
+  });
+});
+
+describe('loadConfig', () => {
+  it('merges project config over global (flows by name, project rules first)', () => {
+    const home = mkdtempSync(join(tmpdir(), 'orca-home-'));
+    const repo = mkdtempSync(join(tmpdir(), 'orca-repo-'));
+    mkdirSync(join(home, '.orca'), { recursive: true });
+    mkdirSync(join(repo, '.orca'), { recursive: true });
+    writeFileSync(
+      join(home, '.orca', 'flows.yaml'),
+      'flows:\n  a:\n    steps:\n      - { role: plan, provider: claude }\nrules:\n  - match: { role: plan }\n    use: { model: opus }\n',
+    );
+    writeFileSync(
+      join(repo, '.orca', 'flows.yaml'),
+      'flows:\n  a:\n    steps:\n      - { role: plan, provider: codex }\nrules:\n  - match: { role: plan }\n    use: { model: sonnet }\n',
+    );
+    const cfg = loadConfig(repo, home);
+    expect(cfg.flows['a'].steps[0].provider).toBe('codex');
+    expect(cfg.rules[0].use.model).toBe('sonnet'); // project rule has priority
+    expect(cfg.rules).toHaveLength(2);
+  });
+
+  it('works when neither file exists', () => {
+    const home = mkdtempSync(join(tmpdir(), 'orca-home-'));
+    const repo = mkdtempSync(join(tmpdir(), 'orca-repo-'));
+    expect(loadConfig(repo, home)).toEqual({ flows: {}, rules: [] });
+  });
+});
