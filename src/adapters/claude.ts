@@ -41,6 +41,7 @@ export function parseClaudeLine(line: string, state: ParseState): StepEvent[] {
   if (j.type === 'assistant') {
     for (const c of j.message?.content ?? []) {
       if (c.type === 'text' && c.text) events.push({ kind: 'text', text: c.text });
+      if (c.type === 'thinking' && c.thinking) events.push({ kind: 'thinking', text: c.thinking });
       if (c.type === 'tool_use' && c.name) events.push({ kind: 'tool', name: c.name, detail: toolDetail(c.name, c.input) });
     }
   }

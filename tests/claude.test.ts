@@ -91,6 +91,13 @@ describe('streaming events', () => {
     expect(events).toContainEqual({ kind: 'delta', channel: 'text', text: 'Hello wor' });
   });
 
+  it('emits completed thinking blocks from assistant messages', async () => {
+    const events = await run([
+      '{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"The user is asking for X","signature":"sig"}]},"session_id":"s"}',
+    ]);
+    expect(events).toContainEqual({ kind: 'thinking', text: 'The user is asking for X' });
+  });
+
   it('extracts human-readable tool detail from tool_use input', async () => {
     const events = await run([
       '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"npm install express"}}]},"session_id":"s"}',
