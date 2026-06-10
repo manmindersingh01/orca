@@ -76,6 +76,14 @@ describe('Engine happy path', () => {
     expect(codex.calls).toHaveLength(0);
   });
 
+  it('rejects a --step override naming a role not in the flow', async () => {
+    const db = openDb(':memory:');
+    const engine = new Engine({ db, config: CONFIG, providers: { claude: new FakeProvider('claude', []), codex: new FakeProvider('codex', []) }, io: makeIO() });
+    await expect(
+      engine.runTask({ flow: 'plan-exec', prompt: 'x', repo: repoDir(), tags: [], paths: [], stepOverrides: { exectue: { provider: 'claude' } } }),
+    ).rejects.toThrow(/unknown role "exectue"/);
+  });
+
   it('fails the plan step when plan.md is missing (gate offered, user aborts)', async () => {
     const repo = repoDir();
     const db = openDb(':memory:');

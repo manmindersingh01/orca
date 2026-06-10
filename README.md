@@ -38,6 +38,10 @@ rules:
     use: { provider: claude, model: sonnet }
 ```
 
+> orca stores its state in `<repo>/.orca/` (SQLite db + per-task artifacts).
+> Add `.orca/` to the target repo's `.gitignore` unless you want task
+> artifacts committed.
+
 ## Use
 
 ```bash

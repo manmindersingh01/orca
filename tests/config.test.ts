@@ -37,6 +37,15 @@ describe('parseConfig', () => {
     const cfg = parseConfig('flows:\n  f:\n    steps:\n      - role: plan\n        provider: claude\n');
     expect(cfg.rules).toEqual([]);
   });
+
+  it('rejects qa.ask naming a missing role', () => {
+    expect(() => parseConfig('flows:\n  f:\n    steps:\n      - { role: execute, provider: codex, qa: { ask: plan, max_rounds: 2 } }\n')).toThrow(/qa.ask "plan"/);
+  });
+
+  it('rejects qa.ask naming a LATER step', () => {
+    const y = 'flows:\n  f:\n    steps:\n      - { role: execute, provider: codex, qa: { ask: review, max_rounds: 2 } }\n      - { role: review, provider: claude }\n';
+    expect(() => parseConfig(y)).toThrow(/earlier step/);
+  });
 });
 
 describe('loadConfig', () => {

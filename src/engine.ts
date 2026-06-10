@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import type { Db, StepRow, TaskRow, MessageKind, Sender, TaskStatus, StepStatus } from './db.js';
-import type { OrcaConfig, Provider, ProviderName, Route, StepDef, StepEvent, StepResult } from './types.js';
+import type { FlowDef, OrcaConfig, Provider, ProviderName, Route, StepDef, StepEvent, StepResult } from './types.js';
 import { resolveRoute } from './routing.js';
 import { extractQuestion } from './qa.js';
 import {
@@ -62,8 +62,16 @@ export class Engine {
     return flow;
   }
 
+  private validateOverrides(flow: FlowDef, overrides: Record<string, Route>): void {
+    const roles = new Set(flow.steps.map((s) => s.role));
+    for (const role of Object.keys(overrides)) {
+      if (!roles.has(role)) throw new Error(`--step override names unknown role "${role}" — flow roles: ${[...roles].join(', ')}`);
+    }
+  }
+
   async runTask(opts: NewTaskOpts): Promise<number> {
     const flow = this.flow(opts.flow);
+    this.validateOverrides(flow, opts.stepOverrides ?? {});
     const { db } = this.deps;
     const taskId = db.createTask(opts);
     db.addEvent(taskId, 'task-created', { flow: opts.flow });
@@ -76,6 +84,7 @@ export class Engine {
     const { db } = this.deps;
     const task = db.getTask(taskId);
     const flow = this.flow(task.flow);
+    this.validateOverrides(flow, stepOverrides);
     ensureTaskDir(task.repo, taskId); // covers a crash between createTask and ensureTaskDir
     const steps = db.getSteps(taskId);
     const firstIncomplete = steps.find((s) => s.status !== 'done')?.idx ?? steps.length;

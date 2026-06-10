@@ -34,7 +34,19 @@ const configSchema = z.object({
 });
 
 export function parseConfig(yamlText: string): OrcaConfig {
-  return configSchema.parse(parseYaml(yamlText) ?? {});
+  const config = configSchema.parse(parseYaml(yamlText) ?? {});
+  for (const [flowName, flow] of Object.entries(config.flows)) {
+    for (let i = 0; i < flow.steps.length; i++) {
+      const step = flow.steps[i];
+      if (!step.qa) continue;
+      const ask = step.qa.ask;
+      const earlierRoles = flow.steps.slice(0, i).map((s) => s.role);
+      if (!earlierRoles.includes(ask)) {
+        throw new Error(`flow "${flowName}": step "${step.role}" qa.ask "${ask}" must reference an earlier step's role`);
+      }
+    }
+  }
+  return config;
 }
 
 function readIfExists(filePath: string): OrcaConfig | null {
