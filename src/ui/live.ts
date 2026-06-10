@@ -44,15 +44,6 @@ export function applyEvent(s: LiveState, e: UiEvent): LiveState {
   return s;
 }
 
-/** Estimates how many terminal rows a set of text blocks occupies when wrapped at `width`. */
-export function estimateRows(blocks: string[], width: number): number {
-  const w = Math.max(20, width);
-  return blocks.reduce(
-    (rows, block) => rows + block.split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / w)), 0),
-    0,
-  );
-}
-
 export function formatTokens(n: number): string {
   return n < 1000 ? String(n) : `${(n / 1000).toFixed(1)}k`;
 }
