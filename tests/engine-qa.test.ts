@@ -86,6 +86,30 @@ describe('Q&A loop', () => {
     expect(db.getTask(taskId).status).toBe('done');
   });
 
+  it('uses the planner session id rotated by resume for the second Q&A round', async () => {
+    const repo = repoDir();
+    const db = openDb(':memory:');
+    // rotateSessions mimics claude --resume minting a new session id per resumed turn
+    const claude = new FakeProvider('claude', [
+      { finalText: 'planned', onCall: planWriter(repo) },
+      { finalText: 'answer 1' },
+      { finalText: 'answer 2' },
+    ], true);
+    const codex = new FakeProvider('codex', [
+      { finalText: 'QUESTION: q1?' },
+      { finalText: 'QUESTION: q2?' },
+      { finalText: 'done' },
+    ]);
+    const engine = new Engine({ db, config: QA_FLOW, providers: { claude, codex }, io: makeIO() });
+
+    await engine.runTask({ flow: 'f', prompt: 'x', repo, tags: [], paths: [] });
+
+    // round 1 resumed the original planning session; answering minted claude-s2
+    expect(claude.calls[1]).toMatchObject({ type: 'resume', sessionId: 'claude-s1' });
+    // round 2 must resume the ROTATED session, not the stale claude-s1
+    expect(claude.calls[2]).toMatchObject({ type: 'resume', sessionId: 'claude-s2' });
+  });
+
   it('aborting at a qa-exhausted gate terminates the task', async () => {
     const repo = repoDir();
     const db = openDb(':memory:');

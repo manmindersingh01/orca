@@ -23,6 +23,7 @@ export class FakeProvider implements Provider {
   constructor(
     readonly name: ProviderName,
     private readonly turns: FakeTurn[],
+    private readonly rotateSessions = false,
   ) {}
 
   run(opts: RunOpts, onEvent?: (e: StepEvent) => void): Promise<StepResult> {
@@ -35,6 +36,13 @@ export class FakeProvider implements Provider {
 
   resume(sessionId: string, opts: RunOpts, onEvent?: (e: StepEvent) => void): Promise<StepResult> {
     this.calls.push({ type: 'resume', sessionId, prompt: opts.prompt, model: opts.model, cwd: opts.cwd });
+    if (this.rotateSessions) {
+      // mimics claude --resume minting a new session id per resumed turn
+      this.sessionCount += 1;
+      const fresh = `${this.name}-s${this.sessionCount}`;
+      onEvent?.({ kind: 'session', sessionId: fresh });
+      return this.play(fresh, opts, onEvent);
+    }
     return this.play(sessionId, opts, onEvent);
   }
 

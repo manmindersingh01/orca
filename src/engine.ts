@@ -12,6 +12,7 @@ export interface GateRequest {
   taskId: number;
   stepIdx: number;
   role: string;
+  // step-failed gates expect retry/approve (both retry the step) or abort; 'answer' has no defined semantic and terminates.
   reason: 'step-gate' | 'qa-exhausted' | 'step-failed';
   detail: string;
 }
@@ -73,11 +74,26 @@ export class Engine {
     const { db } = this.deps;
     const task = db.getTask(taskId);
     const flow = this.flow(task.flow);
+    ensureTaskDir(task.repo, taskId); // covers a crash between createTask and ensureTaskDir
     const steps = db.getSteps(taskId);
     const firstIncomplete = steps.find((s) => s.status !== 'done')?.idx ?? steps.length;
     if (firstIncomplete >= flow.steps.length) {
       db.setTaskStatus(taskId, 'done');
       return;
+    }
+    // A gated step completed but the process died while the gate awaited the user:
+    // re-offer the gate instead of silently advancing past the approval.
+    if (task.status === 'gated' && firstIncomplete > 0 && flow.steps[firstIncomplete - 1].gate) {
+      const prevDef = flow.steps[firstIncomplete - 1];
+      const prevRow = db.getStep(taskId, firstIncomplete - 1)!;
+      const lastOutput = db.getMessages(taskId).filter((m) => m.step_id === prevRow.id && m.kind === 'output').at(-1);
+      const proceed = await this.userGate(task, prevDef, firstIncomplete - 1, prevRow, {
+        sessionId: prevRow.session_id,
+        finalText: lastOutput?.content ?? '',
+        inputTokens: 0,
+        outputTokens: 0,
+      }, this.stepEventSink(task, prevRow));
+      if (!proceed) return;
     }
     db.setTaskStatus(taskId, 'running');
     db.addEvent(taskId, 'task-resumed', { from: firstIncomplete });
@@ -121,15 +137,7 @@ export class Engine {
 
     const provider = providers[step.provider];
     const stepId = step.id;
-    const onEvent = (e: StepEvent) => {
-      if (e.kind === 'session') db.setStepSession(stepId, e.sessionId);
-      if (e.kind === 'usage') db.addStepTokens(stepId, e.inputTokens, e.outputTokens);
-      if (e.kind === 'text') {
-        db.addMessage({ taskId: task.id, stepId, sender: step!.provider, kind: 'output', content: e.text });
-        io.event({ type: 'message', sender: step!.provider, kind: 'output', text: e.text });
-      }
-      if (e.kind === 'tool') io.event({ type: 'message', sender: step!.provider, kind: 'output', text: `[tool] ${e.name}` });
-    };
+    const onEvent = this.stepEventSink(task, step);
 
     try {
       const runOpts = { cwd: task.repo, model: step.model ?? undefined };
@@ -167,6 +175,20 @@ export class Engine {
     }
   }
 
+  /** Persists session/usage/output events for a step and forwards them to the UI. */
+  private stepEventSink(task: TaskRow, step: StepRow): (e: StepEvent) => void {
+    const { db, io } = this.deps;
+    return (e) => {
+      if (e.kind === 'session') db.setStepSession(step.id, e.sessionId);
+      if (e.kind === 'usage') db.addStepTokens(step.id, e.inputTokens, e.outputTokens);
+      if (e.kind === 'text') {
+        db.addMessage({ taskId: task.id, stepId: step.id, sender: step.provider, kind: 'output', content: e.text });
+        io.event({ type: 'message', sender: step.provider, kind: 'output', text: e.text });
+      }
+      if (e.kind === 'tool') io.event({ type: 'message', sender: step.provider, kind: 'output', text: `[tool] ${e.name}` });
+    };
+  }
+
   /** Routes QUESTION: markers to the qa-target step's session; gates when rounds run out. Returns null on abort. */
   private async qaLoop(
     task: TaskRow,
@@ -193,6 +215,9 @@ export class Engine {
           target.session_id,
           { prompt: forwardQuestionPrompt(stepDef.role, question, taskDirRel(task.id)), cwd: task.repo, model: target.model ?? undefined },
           (e) => {
+            // claude --resume mints a NEW session id per resumed turn; persist it
+            // or the next round forks from a stale session that never saw this one.
+            if (e.kind === 'session') db.setStepSession(target.id, e.sessionId);
             if (e.kind === 'usage') db.addStepTokens(target.id, e.inputTokens, e.outputTokens);
           },
         );
@@ -200,6 +225,8 @@ export class Engine {
         answerSender = target.provider;
         rounds += 1;
       } else {
+        db.setTaskStatus(task.id, 'gated');
+        io.event({ type: 'task', taskId: task.id, status: 'gated' });
         const d = await io.gate({
           taskId: task.id, stepIdx: step.idx, role: stepDef.role,
           reason: 'qa-exhausted', detail: question,
@@ -207,6 +234,8 @@ export class Engine {
         if (d.action === 'answer') {
           answer = d.text;
           answerSender = 'user';
+          db.setTaskStatus(task.id, 'running');
+          io.event({ type: 'task', taskId: task.id, status: 'running' });
         } else {
           this.terminate(task.id, 'aborted');
           return null;
@@ -268,10 +297,16 @@ export class Engine {
     db.setStepStatus(step.id, 'failed', message);
     db.addEvent(task.id, 'step-failed', { idx, message });
     io.event({ type: 'step', idx, role: stepDef.role, provider: step.provider, model: step.model ?? undefined, status: 'failed' });
+    db.setTaskStatus(task.id, 'gated');
+    io.event({ type: 'task', taskId: task.id, status: 'gated' });
     const d = await io.gate({ taskId: task.id, stepIdx: idx, role: stepDef.role, reason: 'step-failed', detail: message });
-    if (d.action === 'retry') {
-      const route: Route = d.provider ? { provider: d.provider, model: d.model } : { provider: step.provider, model: step.model ?? undefined };
+    if (d.action === 'retry' || d.action === 'approve') {
+      const route: Route = d.action === 'retry' && d.provider
+        ? { provider: d.provider, model: d.model }
+        : { provider: step.provider, model: step.model ?? undefined };
       db.resetStep(step.id, route.provider, route.model);
+      db.setTaskStatus(task.id, 'running');
+      io.event({ type: 'task', taskId: task.id, status: 'running' });
       return this.runStep(db.getTask(task.id), stepDef, idx, route);
     }
     return !this.terminate(task.id, 'failed');

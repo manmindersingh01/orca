@@ -62,6 +62,29 @@ describe('gates', () => {
     expect(db.getTask(taskId).status).toBe('done');
   });
 
+  it('resumeTask re-offers a gate that was pending when the process died', async () => {
+    const repo = repoDir();
+    const db = openDb(':memory:');
+    const taskId = db.createTask({ flow: 'f', prompt: 'x', repo, tags: [], paths: [] });
+    const planId = db.createStep({ taskId, idx: 0, role: 'plan', provider: 'claude' });
+    db.setStepSession(planId, 'claude-old');
+    db.setStepStatus(planId, 'done');
+    db.setTaskStatus(taskId, 'gated'); // crashed while the gate awaited the user
+    mkdirSync(join(repo, '.orca', 'tasks', String(taskId)), { recursive: true });
+    writeFileSync(join(repo, '.orca', 'tasks', String(taskId), 'plan.md'), '# plan\n');
+
+    const claude = new FakeProvider('claude', []);
+    const codex = new FakeProvider('codex', [{ finalText: 'done' }]);
+    const io = makeIO([{ action: 'approve' }]);
+    const engine = new Engine({ db, config: GATED, providers: { claude, codex }, io });
+
+    await engine.resumeTask(taskId);
+
+    expect(io.gates).toHaveLength(1);
+    expect(io.gates[0]).toMatchObject({ reason: 'step-gate', role: 'plan' });
+    expect(db.getTask(taskId).status).toBe('done');
+  });
+
   it('abort at a gate ends the task as aborted and skips later steps', async () => {
     const repo = repoDir();
     const db = openDb(':memory:');
