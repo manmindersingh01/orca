@@ -131,8 +131,9 @@ export class Engine {
 
   private async runFrom(taskId: number, steps: StepDef[], startIdx: number, overrides: Record<string, Route>): Promise<void> {
     const { db, io } = this.deps;
+    const flowRoles = steps.map((s) => s.role);
     for (let i = startIdx; i < steps.length; i++) {
-      const ok = await this.runStep(db.getTask(taskId), steps[i], i, overrides[steps[i].role]);
+      const ok = await this.runStep(db.getTask(taskId), steps[i], i, flowRoles, overrides[steps[i].role]);
       if (!ok) return; // terminal status already persisted
     }
     db.setTaskStatus(taskId, 'done');
@@ -140,7 +141,7 @@ export class Engine {
   }
 
   /** Returns true to continue the flow; false when the task reached a terminal state. */
-  private async runStep(task: TaskRow, stepDef: StepDef, idx: number, override?: Route): Promise<boolean> {
+  private async runStep(task: TaskRow, stepDef: StepDef, idx: number, flowRoles: string[], override?: Route): Promise<boolean> {
     const { db, io, providers } = this.deps;
     const route = override ?? resolveRoute(stepDef, this.deps.config.rules, {
       role: stepDef.role,
@@ -179,6 +180,7 @@ export class Engine {
           taskDirRel: taskDirRel(task.id),
           qaEnabled: Boolean(stepDef.qa),
           customPrompt: stepDef.prompt,
+          flowRoles,
         });
         result = await provider.run({ ...runOpts, prompt }, onEvent);
       }
@@ -189,7 +191,7 @@ export class Engine {
 
       const artifact = requiredArtifact(stepDef.role);
       if (artifact && !existsSync(artifactPath(task.repo, task.id, artifact))) {
-        return await this.failStep(task, stepDef, idx, step, `expected artifact ${artifact} was not written`);
+        return await this.failStep(task, stepDef, idx, flowRoles, step, `expected artifact ${artifact} was not written`);
       }
 
       db.setStepStatus(stepId, 'done');
@@ -201,7 +203,7 @@ export class Engine {
       }
       return true;
     } catch (err) {
-      return await this.failStep(task, stepDef, idx, step, err instanceof Error ? err.message : String(err));
+      return await this.failStep(task, stepDef, idx, flowRoles, step, err instanceof Error ? err.message : String(err));
     }
   }
 
@@ -340,7 +342,7 @@ export class Engine {
     }
   }
 
-  private async failStep(task: TaskRow, stepDef: StepDef, idx: number, step: StepRow, message: string): Promise<boolean> {
+  private async failStep(task: TaskRow, stepDef: StepDef, idx: number, flowRoles: string[], step: StepRow, message: string): Promise<boolean> {
     const { db, io } = this.deps;
     db.setStepStatus(step.id, 'failed', message);
     db.addEvent(task.id, 'step-failed', { idx, message });
@@ -355,7 +357,7 @@ export class Engine {
       db.resetStep(step.id, route.provider, route.model);
       db.setTaskStatus(task.id, 'running');
       io.event({ type: 'task', taskId: task.id, status: 'running' });
-      return this.runStep(db.getTask(task.id), stepDef, idx, route);
+      return this.runStep(db.getTask(task.id), stepDef, idx, flowRoles, route);
     }
     return !this.terminate(task.id, 'failed');
   }

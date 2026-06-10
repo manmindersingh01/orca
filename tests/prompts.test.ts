@@ -67,3 +67,34 @@ describe('custom prompt', () => {
     expect(buildStepPrompt('free-role', ctx)).not.toContain('Required output');
   });
 });
+
+describe('role scoping and project layout', () => {
+  const base = { taskPrompt: 'build an api and a frontend', taskDirRel: '.orca/tasks/1', qaEnabled: false };
+
+  it('generic roles are scoped to their step when the flow has multiple steps', () => {
+    const p = buildStepPrompt('backend-writer', { ...base, flowRoles: ['backend-writer', 'frontend-engineer'] });
+    expect(p).toContain('1. backend-writer ← YOU');
+    expect(p).toContain('2. frontend-engineer');
+    expect(p).toMatch(/ONLY the work that belongs to your step/);
+  });
+
+  it('single-step flows get no scope lines', () => {
+    const p = buildStepPrompt('solo', { ...base, flowRoles: ['solo'] });
+    expect(p).not.toContain('← YOU');
+  });
+
+  it('every template demands repo-root layout and forbids code in .orca', () => {
+    for (const role of ['plan', 'execute', 'whatever-custom']) {
+      const p = buildStepPrompt(role, { ...base, flowRoles: ['plan', 'execute', 'whatever-custom'] });
+      expect(p).toMatch(/REPOSITORY ROOT/);
+      expect(p).toMatch(/NEVER create application code inside \.orca/);
+    }
+  });
+
+  it('custom prompts also get scope and layout appended', () => {
+    const p = buildStepPrompt('frontend', { ...base, customPrompt: 'Build a beautiful UI.', flowRoles: ['backend', 'frontend'] });
+    expect(p).toContain('Build a beautiful UI.');
+    expect(p).toContain('2. frontend ← YOU');
+    expect(p).toMatch(/REPOSITORY ROOT/);
+  });
+});
