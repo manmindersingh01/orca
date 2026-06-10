@@ -2,7 +2,7 @@
 
 Cross-subscription AI coding orchestrator: route plan/execute/review steps
 across Claude Code and Codex, let them ask each other questions, keep the
-whole conversation in SQLite.
+whole conversation in SQLite. The TUI streams everything live — word-by-word output and thinking from claude, per-action narration and live command activity from codex.
 
 Spec: `docs/superpowers/specs/2026-06-10-orca-design.md`.
 

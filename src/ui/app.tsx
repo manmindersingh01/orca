@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Box, Text, render, useInput, useStdin } from 'ink';
+import { Box, Text, render, useInput, useStdin, useStdout } from 'ink';
 import TextInput from 'ink-text-input';
 import { execaSync } from 'execa';
 import type { EngineIO, GateDecision, GateRequest, UiEvent } from '../engine.js';
+import { applyEvent, formatTokens, initialLive, spinnerFrame } from './live.js';
 
 interface StepView {
   idx: number;
@@ -16,6 +17,7 @@ interface MsgView {
   sender: string;
   kind: string;
   text: string;
+  tone?: string;
 }
 
 interface PendingGate {
@@ -32,6 +34,29 @@ function statusIcon(s: string): string {
   return s === 'done' ? '✔' : s === 'running' ? '▶' : s === 'failed' ? '✘' : '○';
 }
 
+const SENDER_COLOR: Record<string, string> = { claude: 'yellow', codex: 'cyan', user: 'magenta', system: 'gray' };
+
+function line(m: MsgView, i: number) {
+  if (m.kind === 'thinking')
+    return (
+      <Text key={i} dimColor italic wrap="wrap">
+        ∴ {m.text}
+      </Text>
+    );
+  if (m.tone === 'tool' || m.tone === 'tool-fail')
+    return (
+      <Text key={i} dimColor color={m.tone === 'tool-fail' ? 'red' : undefined} wrap="wrap">
+        {m.text}
+      </Text>
+    );
+  return (
+    <Text key={i} color={m.kind === 'question' ? 'yellow' : m.kind === 'answer' ? 'green' : undefined} wrap="wrap">
+      <Text color={SENDER_COLOR[m.sender]} bold>[{m.sender}]</Text>
+      {m.kind !== 'output' ? ` ${m.kind.toUpperCase()}` : ''} {m.text}
+    </Text>
+  );
+}
+
 function App({ subscribe }: { subscribe: (l: Listener) => void }) {
   const [steps, setSteps] = useState<StepView[]>([]);
   const [messages, setMessages] = useState<MsgView[]>([]);
@@ -39,7 +64,13 @@ function App({ subscribe }: { subscribe: (l: Listener) => void }) {
   const [gate, setGate] = useState<PendingGate | null>(null);
   const [answering, setAnswering] = useState(false);
   const [input, setInput] = useState('');
+  const [live, setLive] = useState(initialLive());
+  const [stepStart, setStepStart] = useState<number | null>(null);
+  const [stepTokens, setStepTokens] = useState<Record<number, number>>({});
+  const [tick, setTick] = useState(0);
   const { isRawModeSupported } = useStdin();
+  const { stdout } = useStdout();
+  const running = taskStatus === 'running' && stepStart !== null;
 
   useEffect(() => {
     subscribe({
@@ -51,11 +82,25 @@ function App({ subscribe }: { subscribe: (l: Listener) => void }) {
             next.push({ idx: e.idx, role: e.role, provider: e.provider, model: e.model, status: e.status });
             return next.sort((a, b) => a.idx - b.idx);
           });
-        if (e.type === 'message') setMessages((prev) => [...prev.slice(-200), { sender: e.sender, kind: e.kind, text: e.text }]);
+        if (e.type === 'message')
+          setMessages((prev) => [...prev.slice(-200), { sender: e.sender, kind: e.kind, text: e.text, tone: e.tone }]);
+        setLive((prev) => applyEvent(prev, e));
+        if (e.type === 'step' && e.status === 'running') setStepStart(Date.now());
+        if (e.type === 'step' && e.status !== 'running') setStepStart(null);
+        if (e.type === 'usage')
+          setStepTokens((prev) => ({ ...prev, [e.stepIdx]: (prev[e.stepIdx] ?? 0) + e.inputTokens + e.outputTokens }));
+        if (e.type === 'thinking')
+          setMessages((prev) => [...prev.slice(-200), { sender: e.sender, kind: 'thinking', text: e.text }]);
       },
       onGate: (g) => setGate(g),
     });
   }, [subscribe]);
+
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(() => setTick((n) => n + 1), 120);
+    return () => clearInterval(t);
+  }, [running]);
 
   const settle = (d: GateDecision) => {
     gate?.resolve(d);
@@ -87,23 +132,42 @@ function App({ subscribe }: { subscribe: (l: Listener) => void }) {
     { isActive: isRawModeSupported === true },
   );
 
+  const currentProvider = () => steps.find((s) => s.status === 'running')?.provider ?? '';
+
+  const totalRows = stdout?.rows ?? 40;
+  const transcriptRows = Math.max(8, totalRows - steps.length - 10);
+
   return (
     <Box flexDirection="column">
       <Box borderStyle="round" flexDirection="column" paddingX={1}>
         <Text bold>orca — task: {taskStatus}</Text>
         {steps.map((s) => (
           <Text key={s.idx}>
-            {statusIcon(s.status)} {s.role.padEnd(8)} {s.provider}
-            {s.model ? `:${s.model}` : ''} — {s.status}
+            {statusIcon(s.status)} {s.role.padEnd(8)}{' '}
+            <Text color={SENDER_COLOR[s.provider]}>
+              {s.provider}
+              {s.model ? `:${s.model}` : ''}
+            </Text>{' '}
+            — {s.status}
+            {stepTokens[s.idx] !== undefined ? <Text dimColor> ({formatTokens(stepTokens[s.idx])} tok)</Text> : null}
           </Text>
         ))}
       </Box>
-      <Box borderStyle="round" flexDirection="column" paddingX={1} height={16} overflow="hidden">
-        {messages.slice(-14).map((m, i) => (
-          <Text key={i} color={m.kind === 'question' ? 'yellow' : m.kind === 'answer' ? 'green' : undefined} wrap="truncate-end">
-            [{m.sender}]{m.kind !== 'output' ? ` ${m.kind.toUpperCase()}` : ''} {m.text}
+      <Box
+        borderStyle="round"
+        flexDirection="column"
+        justifyContent="flex-end"
+        paddingX={1}
+        height={transcriptRows}
+        overflow="hidden"
+      >
+        {messages.slice(-Math.max(10, transcriptRows)).map(line)}
+        {live.tail !== '' ? (
+          <Text dimColor italic={live.tailChannel === 'thinking'} wrap="wrap">
+            {live.tailChannel === 'thinking' ? '∴ ' : ''}
+            {live.tail}▌
           </Text>
-        ))}
+        ) : null}
       </Box>
       <Box borderStyle="round" paddingX={1} flexDirection="column">
         {gate ? (
@@ -124,8 +188,15 @@ function App({ subscribe }: { subscribe: (l: Listener) => void }) {
               </Text>
             </>
           )
+        ) : running ? (
+          <Text>
+            <Text color="green">{spinnerFrame(tick)}</Text> {currentProvider()} · {live.activity}{' '}
+            <Text dimColor>
+              ({Math.floor((Date.now() - (stepStart ?? Date.now())) / 1000)}s · ~{formatTokens(live.estTokens)} tok)
+            </Text>
+          </Text>
         ) : (
-          <Text dimColor>running… (gates will pause here)</Text>
+          <Text dimColor>idle</Text>
         )}
       </Box>
     </Box>

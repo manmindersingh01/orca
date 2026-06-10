@@ -31,7 +31,7 @@ describe('ClaudeProvider', () => {
     expect(captured.cwd).toBe('/repo');
     expect(captured.args).toEqual([
       '-p', 'do it',
-      '--output-format', 'stream-json', '--verbose',
+      '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
       '--permission-mode', 'acceptEdits',
       '--model', 'opus',
     ]);
@@ -69,5 +69,45 @@ describe('ClaudeProvider', () => {
       throw new Error('Command failed with exit code 1');
     };
     await expect(new ClaudeProvider(spawn).run({ prompt: 'x', cwd: '/r' })).rejects.toThrow(/limit reached/);
+  });
+});
+
+describe('streaming events', () => {
+  function run(lines: string[]): Promise<StepEvent[]> {
+    const events: StepEvent[] = [];
+    const spawn: Spawn = async (_f, _a, opts) => {
+      for (const l of lines) opts.onOutput?.(l);
+      opts.onOutput?.('{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"s","usage":{"input_tokens":1,"output_tokens":1}}');
+    };
+    return new ClaudeProvider(spawn).run({ prompt: 'x', cwd: '/r' }, (e) => events.push(e)).then(() => events);
+  }
+
+  it('emits text and thinking deltas from stream_event records', async () => {
+    const events = await run([
+      '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"The user is asking"}},"session_id":"s"}',
+      '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hello wor"}},"session_id":"s"}',
+    ]);
+    expect(events).toContainEqual({ kind: 'delta', channel: 'thinking', text: 'The user is asking' });
+    expect(events).toContainEqual({ kind: 'delta', channel: 'text', text: 'Hello wor' });
+  });
+
+  it('emits completed thinking blocks from assistant messages', async () => {
+    const events = await run([
+      '{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"The user is asking for X","signature":"sig"}]},"session_id":"s"}',
+    ]);
+    expect(events).toContainEqual({ kind: 'thinking', text: 'The user is asking for X' });
+  });
+
+  it('extracts human-readable tool detail from tool_use input', async () => {
+    const events = await run([
+      '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"npm install express"}}]},"session_id":"s"}',
+      '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Write","input":{"file_path":"server.js","content":"..."}}]},"session_id":"s"}',
+      '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Task","input":{"description":"explore repo"}}]},"session_id":"s"}',
+      '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Mystery","input":{"a":1}}]},"session_id":"s"}',
+    ]);
+    expect(events).toContainEqual({ kind: 'tool', name: 'Bash', detail: 'npm install express' });
+    expect(events).toContainEqual({ kind: 'tool', name: 'Write', detail: 'server.js' });
+    expect(events).toContainEqual({ kind: 'tool', name: 'Task', detail: 'explore repo' });
+    expect(events).toContainEqual({ kind: 'tool', name: 'Mystery', detail: '{"a":1}' });
   });
 });

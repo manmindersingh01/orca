@@ -2,7 +2,8 @@ import { createInterface } from 'node:readline/promises';
 import type { EngineIO, GateDecision, GateRequest, UiEvent } from '../engine.js';
 import type { ProviderName } from '../types.js';
 
-function fmt(e: UiEvent): string {
+function fmt(e: UiEvent): string | null {
+  if (e.type === 'delta' || e.type === 'thinking' || e.type === 'usage') return null;
   if (e.type === 'task') return `── task #${e.taskId}: ${e.status}`;
   if (e.type === 'step') return `── step ${e.idx} [${e.role}] ${e.provider}${e.model ? ':' + e.model : ''} → ${e.status}`;
   const tag = e.kind === 'output' ? '' : ` ${e.kind.toUpperCase()}`;
@@ -12,7 +13,8 @@ function fmt(e: UiEvent): string {
 export function consoleIO(): EngineIO {
   return {
     event(e) {
-      console.log(fmt(e));
+      const line = fmt(e);
+      if (line) console.log(line);
     },
     async gate(g: GateRequest): Promise<GateDecision> {
       const rl = createInterface({ input: process.stdin, output: process.stdout });

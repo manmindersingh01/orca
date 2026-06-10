@@ -10,6 +10,17 @@ interface ParseState {
   errorMessage: string | null;
 }
 
+const PATH_TOOLS = new Set(['Edit', 'Write', 'Read', 'NotebookEdit']);
+
+function toolDetail(name: string, input: unknown): string | undefined {
+  const i = (input ?? {}) as Record<string, unknown>;
+  if (name === 'Bash' && typeof i.command === 'string') return i.command;
+  if (PATH_TOOLS.has(name) && typeof i.file_path === 'string') return i.file_path;
+  if (name === 'Task' && typeof i.description === 'string') return i.description;
+  const compact = JSON.stringify(i);
+  return compact && compact !== '{}' ? compact.slice(0, 120) : undefined;
+}
+
 export function parseClaudeLine(line: string, state: ParseState): StepEvent[] {
   let j: any;
   try {
@@ -22,10 +33,16 @@ export function parseClaudeLine(line: string, state: ParseState): StepEvent[] {
     state.sessionId = j.session_id;
     events.push({ kind: 'session', sessionId: j.session_id });
   }
+  if (j.type === 'stream_event') {
+    const d = j.event?.type === 'content_block_delta' ? j.event.delta : undefined;
+    if (d?.type === 'text_delta' && d.text) events.push({ kind: 'delta', channel: 'text', text: d.text });
+    if (d?.type === 'thinking_delta' && d.thinking) events.push({ kind: 'delta', channel: 'thinking', text: d.thinking });
+  }
   if (j.type === 'assistant') {
     for (const c of j.message?.content ?? []) {
       if (c.type === 'text' && c.text) events.push({ kind: 'text', text: c.text });
-      if (c.type === 'tool_use' && c.name) events.push({ kind: 'tool', name: c.name });
+      if (c.type === 'thinking' && c.thinking) events.push({ kind: 'thinking', text: c.thinking });
+      if (c.type === 'tool_use' && c.name) events.push({ kind: 'tool', name: c.name, detail: toolDetail(c.name, c.input) });
     }
   }
   if (j.type === 'result') {
@@ -51,7 +68,7 @@ export class ClaudeProvider implements Provider {
   // --verbose is REQUIRED for stream-json in print mode (verified 2026-06-10).
   private flags(model?: string): string[] {
     return [
-      '--output-format', 'stream-json', '--verbose',
+      '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
       '--permission-mode', 'acceptEdits',
       ...(model ? ['--model', model] : []),
     ];
