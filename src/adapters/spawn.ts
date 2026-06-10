@@ -35,18 +35,28 @@ export function makeLineBuffer(onLine: (line: string) => void): { push(chunk: Bu
 }
 
 // stdin must be 'ignore': codex exec waits for stdin EOF when stdin is a pipe, hanging forever.
-// stdout only: both CLIs emit JSONL on stdout; stderr carries vendor diagnostics.
-export const realSpawn: Spawn = (file, args, opts) => {
+// stdout only: both CLIs emit JSONL on stdout; stderr carries vendor diagnostics — we keep a
+// short tail of it purely to enrich crash errors (it is far too noisy to display).
+export const realSpawn: Spawn = async (file, args, opts) => {
   const child = execa(file, args, {
     cwd: opts.cwd,
     stdin: 'ignore',
     buffer: !opts.onOutput,
     timeout: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
   });
+  let stderrTail = '';
+  child.stderr?.on('data', (c: Buffer) => {
+    stderrTail = (stderrTail + c.toString()).slice(-2000);
+  });
   if (opts.onOutput) {
     const buf = makeLineBuffer(opts.onOutput);
     child.stdout?.on('data', (c: Buffer) => buf.push(c));
     child.stdout?.on('end', () => buf.end());
   }
-  return child;
+  try {
+    return await child;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error(stderrTail ? `${msg}\nstderr (tail): ${stderrTail.trim()}` : msg);
+  }
 };
