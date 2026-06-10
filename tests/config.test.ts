@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseConfig, loadConfig } from '../src/config.js';
+import { parseConfig, loadConfig, parseFlowSnapshot } from '../src/config.js';
 
 const VALID = `
 flows:
@@ -72,5 +72,28 @@ describe('loadConfig', () => {
     const home = mkdtempSync(join(tmpdir(), 'orca-home-'));
     const repo = mkdtempSync(join(tmpdir(), 'orca-repo-'));
     expect(loadConfig(repo, home)).toEqual({ flows: {}, rules: [] });
+  });
+});
+
+describe('prompt field', () => {
+  it('accepts a per-step custom prompt', () => {
+    const cfg = parseConfig(
+      'flows:\n  f:\n    steps:\n      - role: write-tests\n        provider: codex\n        prompt: |\n          Write vitest tests for every acceptance criterion.\n',
+    );
+    expect(cfg.flows['f'].steps[0].prompt).toContain('vitest tests');
+  });
+});
+
+describe('parseFlowSnapshot', () => {
+  it('round-trips a valid flow', () => {
+    const flow = { steps: [{ role: 'plan', provider: 'claude', prompt: 'custom', gate: true }] };
+    expect(parseFlowSnapshot(JSON.stringify(flow))).toEqual(flow);
+  });
+
+  it('returns null for null, corrupt JSON, and schema-invalid shapes', () => {
+    expect(parseFlowSnapshot(null)).toBeNull();
+    expect(parseFlowSnapshot('{not json')).toBeNull();
+    expect(parseFlowSnapshot('{"steps":[]}')).toBeNull(); // min 1 step
+    expect(parseFlowSnapshot('{"steps":[{"role":"x","provider":"gemini"}]}')).toBeNull();
   });
 });

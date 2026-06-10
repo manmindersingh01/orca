@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
-import type { OrcaConfig } from './types.js';
+import type { FlowDef, OrcaConfig } from './types.js';
 
 const providerSchema = z.enum(['claude', 'codex'], {
   errorMap: () => ({ message: 'provider must be "claude" or "codex"' }),
@@ -13,12 +13,15 @@ const stepSchema = z.object({
   role: z.string().min(1),
   provider: providerSchema,
   model: z.string().optional(),
+  prompt: z.string().optional(),
   gate: z.boolean().optional(),
   qa: z.object({ ask: z.string().min(1), max_rounds: z.number().int().positive() }).optional(),
 });
 
+export const flowDefSchema = z.object({ steps: z.array(stepSchema).min(1) });
+
 const configSchema = z.object({
-  flows: z.record(z.object({ steps: z.array(stepSchema).min(1) })).default({}),
+  flows: z.record(flowDefSchema).default({}),
   rules: z
     .array(
       z.object({
@@ -47,6 +50,16 @@ export function parseConfig(yamlText: string): OrcaConfig {
     }
   }
   return config;
+}
+
+/** Parses a task row's flow_json snapshot; null when absent, corrupt, or schema-invalid. */
+export function parseFlowSnapshot(json: string | null): FlowDef | null {
+  if (!json) return null;
+  try {
+    return flowDefSchema.parse(JSON.parse(json));
+  } catch {
+    return null;
+  }
 }
 
 function readIfExists(filePath: string): OrcaConfig | null {
