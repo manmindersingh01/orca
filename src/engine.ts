@@ -15,6 +15,8 @@ export interface GateRequest {
   // step-failed gates expect retry/approve (both retry the step) or abort; 'answer' has no defined semantic and terminates.
   reason: 'step-gate' | 'qa-exhausted' | 'step-failed';
   detail: string;
+  /** Absolute path of the step's artifact, when one exists — UIs use this for "edit artifact". */
+  artifactPath?: string;
 }
 
 export type GateDecision =
@@ -268,13 +270,14 @@ export class Engine {
     const { db, io, providers } = this.deps;
     db.setTaskStatus(task.id, 'gated');
     io.event({ type: 'task', taskId: task.id, status: 'gated' });
+    const artifact = requiredArtifact(stepDef.role);
+    const artifactAbsPath = artifact ? artifactPath(task.repo, task.id, artifact) : undefined;
     for (;;) {
       const d = await io.gate({
         taskId: task.id, stepIdx: idx, role: stepDef.role,
         reason: 'step-gate',
-        detail: requiredArtifact(stepDef.role)
-          ? artifactPath(task.repo, task.id, requiredArtifact(stepDef.role)!)
-          : result.finalText,
+        detail: artifactAbsPath ?? result.finalText,
+        artifactPath: artifactAbsPath,
       });
       if (d.action === 'abort') return !this.terminate(task.id, 'aborted');
       if (d.action === 'answer') {
