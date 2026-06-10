@@ -159,6 +159,22 @@ describe('inline flows & snapshots', () => {
     await expect(engine.resumeTask(taskId)).rejects.toThrow(new RegExp(`cannot resume task #${taskId}`));
   });
 
+  it('passes the flow roles into step prompts', async () => {
+    const repo = repoDir();
+    const db = openDb(':memory:');
+    const flowDef: import('../src/types.js').FlowDef = {
+      steps: [
+        { role: 'backend', provider: 'codex' },
+        { role: 'frontend', provider: 'codex' },
+      ],
+    };
+    const codex = new FakeProvider('codex', [{ finalText: 'b done' }, { finalText: 'f done' }]);
+    const engine = new Engine({ db, config: { flows: {}, rules: [] }, providers: { claude: new FakeProvider('claude', []), codex }, io: makeIO() });
+    await engine.runTask({ flow: '(wizard)', flowDef, prompt: 'x', repo, tags: [], paths: [] });
+    expect(codex.calls[0].prompt).toContain('1. backend ← YOU');
+    expect(codex.calls[1].prompt).toContain('2. frontend ← YOU');
+  });
+
   it('rejects an inline flow whose qa.ask names a missing/later role', async () => {
     const db = openDb(':memory:');
     const engine = new Engine({ db, config: { flows: {}, rules: [] }, providers: { claude: new FakeProvider('claude', []), codex: new FakeProvider('codex', []) }, io: makeIO() });

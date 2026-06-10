@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyEvent, estimateRows, formatTokens, initialLive, spinnerFrame } from '../src/ui/live.js';
+import { applyEvent, formatTokens, initialLive, spinnerFrame } from '../src/ui/live.js';
 import type { UiEvent } from '../src/engine.js';
 
 const delta = (channel: 'text' | 'thinking', text: string): UiEvent => ({ type: 'delta', sender: 'claude', channel, text });
@@ -41,18 +41,6 @@ describe('live state', () => {
     for (let i = 0; i < 100; i++) s = applyEvent(s, delta('text', 'y'.repeat(100)));
     expect(s.tail.length).toBeLessThanOrEqual(2000);
     expect(s.tail.endsWith('y')).toBe(true); // keeps the END of the stream
-  });
-});
-
-describe('estimateRows', () => {
-  it('counts wrapped lines per block', () => {
-    expect(estimateRows(['short'], 80)).toBe(1);
-    expect(estimateRows(['x'.repeat(170)], 80)).toBe(3); // ceil(170/80)
-    expect(estimateRows(['a\nb', 'c'], 80)).toBe(3);
-    expect(estimateRows([], 80)).toBe(0);
-  });
-  it('clamps pathological widths', () => {
-    expect(estimateRows(['x'.repeat(40)], 5)).toBe(2); // width floor 20
   });
 });
 

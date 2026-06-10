@@ -1,9 +1,9 @@
-import React, { useEffect, useState } from 'react';
-import { Box, Text, render, useInput, useStdin, useStdout } from 'ink';
+import React, { useEffect, useRef, useState } from 'react';
+import { Box, Static, Text, render, useInput, useStdin } from 'ink';
 import TextInput from 'ink-text-input';
 import { execaSync } from 'execa';
 import type { EngineIO, GateDecision, GateRequest, UiEvent } from '../engine.js';
-import { applyEvent, estimateRows, formatTokens, initialLive, spinnerFrame } from './live.js';
+import { applyEvent, formatTokens, initialLive, spinnerFrame } from './live.js';
 
 interface StepView {
   idx: number;
@@ -14,6 +14,7 @@ interface StepView {
 }
 
 interface MsgView {
+  id: number; // stable key for <Static> — items render once and must keep their identity
   sender: string;
   kind: string;
   text: string;
@@ -36,21 +37,21 @@ function statusIcon(s: string): string {
 
 const SENDER_COLOR: Record<string, string> = { claude: 'yellow', codex: 'cyan', user: 'magenta', system: 'gray' };
 
-function line(m: MsgView, i: number) {
+function line(m: MsgView, key: number) {
   if (m.kind === 'thinking')
     return (
-      <Text key={i} dimColor italic wrap="wrap">
+      <Text key={key} dimColor italic wrap="wrap">
         ∴ {m.text}
       </Text>
     );
   if (m.tone === 'tool' || m.tone === 'tool-fail')
     return (
-      <Text key={i} dimColor color={m.tone === 'tool-fail' ? 'red' : undefined} wrap="wrap">
+      <Text key={key} dimColor color={m.tone === 'tool-fail' ? 'red' : undefined} wrap="wrap">
         {m.text}
       </Text>
     );
   return (
-    <Text key={i} color={m.kind === 'question' ? 'yellow' : m.kind === 'answer' ? 'green' : undefined} wrap="wrap">
+    <Text key={key} color={m.kind === 'question' ? 'yellow' : m.kind === 'answer' ? 'green' : undefined} wrap="wrap">
       <Text color={SENDER_COLOR[m.sender]} bold>[{m.sender}]</Text>
       {m.kind !== 'output' ? ` ${m.kind.toUpperCase()}` : ''} {m.text}
     </Text>
@@ -68,8 +69,8 @@ function App({ subscribe }: { subscribe: (l: Listener) => void }) {
   const [stepStart, setStepStart] = useState<number | null>(null);
   const [stepTokens, setStepTokens] = useState<Record<number, number>>({});
   const [tick, setTick] = useState(0);
+  const nextMsgId = useRef(0);
   const { isRawModeSupported } = useStdin();
-  const { stdout } = useStdout();
   const running = taskStatus === 'running' && stepStart !== null;
 
   useEffect(() => {
@@ -82,15 +83,20 @@ function App({ subscribe }: { subscribe: (l: Listener) => void }) {
             next.push({ idx: e.idx, role: e.role, provider: e.provider, model: e.model, status: e.status });
             return next.sort((a, b) => a.idx - b.idx);
           });
+        // <Static> requires append-only items: never slice from the front, or keys vanish
+        // and Static reprints. Unbounded within a run is fine — each item renders exactly once.
         if (e.type === 'message')
-          setMessages((prev) => [...prev.slice(-200), { sender: e.sender, kind: e.kind, text: e.text, tone: e.tone }]);
+          setMessages((prev) => [
+            ...prev,
+            { id: nextMsgId.current++, sender: e.sender, kind: e.kind, text: e.text, tone: e.tone },
+          ]);
         setLive((prev) => applyEvent(prev, e));
         if (e.type === 'step' && e.status === 'running') setStepStart(Date.now());
         if (e.type === 'step' && e.status !== 'running') setStepStart(null);
         if (e.type === 'usage')
           setStepTokens((prev) => ({ ...prev, [e.stepIdx]: (prev[e.stepIdx] ?? 0) + e.inputTokens + e.outputTokens }));
         if (e.type === 'thinking')
-          setMessages((prev) => [...prev.slice(-200), { sender: e.sender, kind: 'thinking', text: e.text }]);
+          setMessages((prev) => [...prev, { id: nextMsgId.current++, sender: e.sender, kind: 'thinking', text: e.text }]);
       },
       onGate: (g) => setGate(g),
     });
@@ -134,86 +140,67 @@ function App({ subscribe }: { subscribe: (l: Listener) => void }) {
 
   const currentProvider = () => steps.find((s) => s.status === 'running')?.provider ?? '';
 
-  const totalRows = stdout?.rows ?? 40;
-  const transcriptRows = Math.max(8, totalRows - steps.length - 10);
-
-  const innerWidth = (stdout?.columns ?? 80) - 6; // borders + padding + sender tag slack
-  const visible = messages.slice(-Math.max(10, transcriptRows));
-  const contentRows = estimateRows(
-    [...visible.map((m) => `[${m.sender}] ${m.text}`), ...(live.tail ? [live.tail] : [])],
-    innerWidth,
-  );
-  const transcriptHeight = Math.min(transcriptRows, Math.max(3, contentRows + 2)); // +2 for the border rows
-
   return (
-    <Box flexDirection="column">
-      <Box borderStyle="round" flexDirection="column" paddingX={1}>
-        <Text bold>orca — task: {taskStatus}</Text>
-        {steps.map((s) => (
-          <Text key={s.idx}>
-            {statusIcon(s.status)} {s.role.padEnd(8)}{' '}
-            <Text color={SENDER_COLOR[s.provider]}>
-              {s.provider}
-              {s.model ? `:${s.model}` : ''}
-            </Text>{' '}
-            — {s.status}
-            {stepTokens[s.idx] !== undefined ? <Text dimColor> ({formatTokens(stepTokens[s.idx])} tok)</Text> : null}
-          </Text>
-        ))}
-      </Box>
-      <Box
-        borderStyle="round"
-        flexDirection="column"
-        justifyContent="flex-end"
-        paddingX={1}
-        height={transcriptHeight}
-        overflow="hidden"
-      >
-        {visible.length === 0 && !live.tail ? (
-          <Text dimColor>waiting for output…</Text>
-        ) : (
-          <>
-            {visible.map(line)}
-            {live.tail !== '' ? (
-              <Text dimColor italic={live.tailChannel === 'thinking'} wrap="wrap">
-                {live.tailChannel === 'thinking' ? '∴ ' : ''}
-                {live.tail}▌
-              </Text>
-            ) : null}
-          </>
-        )}
-      </Box>
-      <Box borderStyle="round" paddingX={1} flexDirection="column">
-        {gate ? (
-          answering ? (
-            <Box>
-              <Text>answer: </Text>
-              <TextInput value={input} onChange={setInput} onSubmit={(t) => settle({ action: 'answer', text: t })} />
-            </Box>
-          ) : (
-            <>
-              <Text color="yellow">
-                ⏸ GATE ({gate.request.reason}) step {gate.request.stepIdx} [{gate.request.role}]: {gate.request.detail.slice(0, 120)}
-              </Text>
-              <Text dimColor>
-                {gate.request.reason === 'step-failed'
-                  ? '(c)ontinue=retry (r)etry (q)uit'
-                  : `(c)ontinue (a)nswer${gate.request.artifactPath ? ' (e)dit-artifact' : ''} (q)uit`}
-              </Text>
-            </>
-          )
-        ) : running ? (
-          <Text>
-            <Text color="green">{spinnerFrame(tick)}</Text> {currentProvider()} · {live.activity}{' '}
-            <Text dimColor>
-              ({Math.floor((Date.now() - (stepStart ?? Date.now())) / 1000)}s · ~{formatTokens(live.estTokens)} tok)
+    <>
+      {/* completed lines render exactly once and scroll into native terminal scrollback —
+          no repaint, no diffing residue, no height estimation */}
+      <Static items={messages}>{(m) => line(m, m.id)}</Static>
+      <Box flexDirection="column">
+        <Box borderStyle="round" flexDirection="column" paddingX={1}>
+          <Text bold>orca — task: {taskStatus}</Text>
+          {steps.map((s) => (
+            <Text key={s.idx}>
+              {statusIcon(s.status)} {s.role.padEnd(8)}{' '}
+              <Text color={SENDER_COLOR[s.provider]}>
+                {s.provider}
+                {s.model ? `:${s.model}` : ''}
+              </Text>{' '}
+              — {s.status}
+              {stepTokens[s.idx] !== undefined ? <Text dimColor> ({formatTokens(stepTokens[s.idx])} tok)</Text> : null}
             </Text>
-          </Text>
-        ) : (
-          <Text dimColor>idle</Text>
+          ))}
+        </Box>
+        {live.tail !== '' && (
+          <Box paddingX={1}>
+            <Text dimColor italic={live.tailChannel === 'thinking'} wrap="wrap">
+              {live.tailChannel === 'thinking' ? '∴ ' : ''}
+              {/* only the last chunk matters — the full text arrives as a permanent message */}
+              {live.tail.slice(-400)}▌
+            </Text>
+          </Box>
         )}
+        <Box borderStyle="round" paddingX={1} flexDirection="column">
+          {gate ? (
+            answering ? (
+              <Box>
+                <Text>answer: </Text>
+                <TextInput value={input} onChange={setInput} onSubmit={(t) => settle({ action: 'answer', text: t })} />
+              </Box>
+            ) : (
+              <>
+                <Text color="yellow">
+                  ⏸ GATE ({gate.request.reason}) step {gate.request.stepIdx} [{gate.request.role}]: {gate.request.detail.slice(0, 120)}
+                </Text>
+                <Text dimColor>
+                  {gate.request.reason === 'step-failed'
+                    ? '(c)ontinue=retry (r)etry (q)uit'
+                    : `(c)ontinue (a)nswer${gate.request.artifactPath ? ' (e)dit-artifact' : ''} (q)uit`}
+                </Text>
+              </>
+            )
+          ) : running ? (
+            <Text>
+              <Text color="green">{spinnerFrame(tick)}</Text> {currentProvider()} · {live.activity}{' '}
+              <Text dimColor>
+                ({Math.floor((Date.now() - (stepStart ?? Date.now())) / 1000)}s · ~{formatTokens(live.estTokens)} tok)
+              </Text>
+            </Text>
+          ) : (
+            <Text dimColor>idle</Text>
+          )}
+        </Box>
       </Box>
-    </Box>
+    </>
   );
 }
 
