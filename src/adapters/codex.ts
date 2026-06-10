@@ -22,11 +22,18 @@ export function parseCodexLine(line: string, state: ParseState): StepEvent[] {
     state.sessionId = j.thread_id;
     events.push({ kind: 'session', sessionId: j.thread_id });
   }
+  if (j.type === 'item.started' && j.item?.type === 'command_execution' && j.item.command) {
+    events.push({ kind: 'tool', name: 'command', detail: j.item.command });
+  }
   if (j.type === 'item.completed' && j.item) {
     if (j.item.type === 'agent_message' && j.item.text) {
       state.finalText = j.item.text;
       events.push({ kind: 'text', text: j.item.text });
-    } else if (j.item.type && j.item.type !== 'reasoning') {
+    } else if (j.item.type === 'command_execution') {
+      events.push({ kind: 'tool-done', name: 'command', detail: j.item.command, ok: j.item.exit_code === 0 });
+    } else if (j.item.type === 'reasoning') {
+      if (j.item.text) events.push({ kind: 'thinking', text: j.item.text });
+    } else if (j.item.type) {
       events.push({ kind: 'tool', name: j.item.type });
     }
   }

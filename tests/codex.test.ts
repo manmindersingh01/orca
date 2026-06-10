@@ -6,7 +6,8 @@ import type { StepEvent } from '../src/types.js';
 const LINES = [
   '{"type":"thread.started","thread_id":"019eb0c7-c222"}',
   '{"type":"turn.started"}',
-  '{"type":"item.completed","item":{"id":"item_0","type":"command_execution","command":"ls"}}',
+  '{"type":"item.started","item":{"id":"item_0","type":"command_execution","command":"/bin/zsh -lc \'echo hi\'","aggregated_output":"","exit_code":null,"status":"in_progress"}}',
+  '{"type":"item.completed","item":{"id":"item_0","type":"command_execution","command":"/bin/zsh -lc \'echo hi\'","aggregated_output":"hi\\n","exit_code":0,"status":"completed"}}',
   '{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"done, edited 2 files"}}',
   '{"type":"turn.completed","usage":{"input_tokens":10835,"cached_input_tokens":0,"output_tokens":19}}',
 ];
@@ -34,7 +35,8 @@ describe('CodexProvider', () => {
       '-m', 'gpt-5-codex',
     ]);
     expect(result).toEqual({ sessionId: '019eb0c7-c222', finalText: 'done, edited 2 files', inputTokens: 10835, outputTokens: 19 });
-    expect(events).toContainEqual({ kind: 'tool', name: 'command_execution' });
+    expect(events).toContainEqual({ kind: 'tool', name: 'command', detail: "/bin/zsh -lc 'echo hi'" });
+    expect(events).toContainEqual({ kind: 'tool-done', name: 'command', detail: "/bin/zsh -lc 'echo hi'", ok: true });
     expect(events).toContainEqual({ kind: 'text', text: 'done, edited 2 files' });
   });
 
@@ -61,5 +63,21 @@ describe('CodexProvider', () => {
       throw new Error('Command failed with exit code 1');
     };
     await expect(new CodexProvider(spawn).run({ prompt: 'x', cwd: '/r' })).rejects.toThrow(/quota exhausted/);
+  });
+
+  it('maps reasoning items to thinking and failed commands to ok:false', async () => {
+    const spawn: Spawn = async (_f, _a, opts) => {
+      opts.onOutput?.('{"type":"thread.started","thread_id":"t1"}');
+      opts.onOutput?.('{"type":"item.completed","item":{"id":"i0","type":"reasoning","text":"I should check the plan first"}}');
+      opts.onOutput?.('{"type":"item.completed","item":{"id":"i1","type":"command_execution","command":"npm test","aggregated_output":"boom","exit_code":1,"status":"failed"}}');
+      opts.onOutput?.('{"type":"item.completed","item":{"id":"i2","type":"file_change"}}');
+      opts.onOutput?.('{"type":"item.completed","item":{"id":"i3","type":"agent_message","text":"hit a failure"}}');
+      opts.onOutput?.('{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}');
+    };
+    const events: StepEvent[] = [];
+    await new CodexProvider(spawn).run({ prompt: 'x', cwd: '/r' }, (e) => events.push(e));
+    expect(events).toContainEqual({ kind: 'thinking', text: 'I should check the plan first' });
+    expect(events).toContainEqual({ kind: 'tool-done', name: 'command', detail: 'npm test', ok: false });
+    expect(events).toContainEqual({ kind: 'tool', name: 'file_change' });
   });
 });
