@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import type { Db, StepRow, TaskRow, MessageKind, Sender, TaskStatus, StepStatus } from './db.js';
 import type { FlowDef, OrcaConfig, Provider, ProviderName, Route, StepDef, StepEvent, StepResult } from './types.js';
+import { parseFlowSnapshot, validateFlowQa } from './config.js';
 import { resolveRoute } from './routing.js';
 import { extractQuestion } from './qa.js';
 import {
@@ -44,6 +45,7 @@ export interface EngineDeps {
 
 export interface NewTaskOpts {
   flow: string;
+  flowDef?: FlowDef;
   prompt: string;
   repo: string;
   tags: string[];
@@ -70,10 +72,18 @@ export class Engine {
   }
 
   async runTask(opts: NewTaskOpts): Promise<number> {
-    const flow = this.flow(opts.flow);
+    const flow = opts.flowDef ?? this.flow(opts.flow);
+    if (opts.flowDef) validateFlowQa(opts.flow, flow);
     this.validateOverrides(flow, opts.stepOverrides ?? {});
     const { db } = this.deps;
-    const taskId = db.createTask(opts);
+    const taskId = db.createTask({
+      flow: opts.flow,
+      prompt: opts.prompt,
+      repo: opts.repo,
+      tags: opts.tags,
+      paths: opts.paths,
+      flowJson: JSON.stringify(flow),
+    });
     db.addEvent(taskId, 'task-created', { flow: opts.flow });
     ensureTaskDir(opts.repo, taskId);
     await this.runFrom(taskId, flow.steps, 0, opts.stepOverrides ?? {});
@@ -83,7 +93,7 @@ export class Engine {
   async resumeTask(taskId: number, stepOverrides: Record<string, Route> = {}): Promise<void> {
     const { db } = this.deps;
     const task = db.getTask(taskId);
-    const flow = this.flow(task.flow);
+    const flow = parseFlowSnapshot(task.flow_json) ?? this.flow(task.flow);
     this.validateOverrides(flow, stepOverrides);
     ensureTaskDir(task.repo, taskId); // covers a crash between createTask and ensureTaskDir
     const steps = db.getSteps(taskId);
@@ -160,6 +170,7 @@ export class Engine {
           taskPrompt: task.prompt,
           taskDirRel: taskDirRel(task.id),
           qaEnabled: Boolean(stepDef.qa),
+          customPrompt: stepDef.prompt,
         });
         result = await provider.run({ ...runOpts, prompt }, onEvent);
       }

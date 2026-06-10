@@ -36,18 +36,21 @@ const configSchema = z.object({
     .default([]),
 });
 
+/** Each step's qa.ask must name the role of an EARLIER step in the same flow. */
+export function validateFlowQa(flowName: string, flow: FlowDef): void {
+  const seen = new Set<string>();
+  for (const step of flow.steps) {
+    if (step.qa && !seen.has(step.qa.ask)) {
+      throw new Error(`flow "${flowName}": step "${step.role}" qa.ask "${step.qa.ask}" must reference an earlier step's role`);
+    }
+    seen.add(step.role);
+  }
+}
+
 export function parseConfig(yamlText: string): OrcaConfig {
   const config = configSchema.parse(parseYaml(yamlText) ?? {});
   for (const [flowName, flow] of Object.entries(config.flows)) {
-    for (let i = 0; i < flow.steps.length; i++) {
-      const step = flow.steps[i];
-      if (!step.qa) continue;
-      const ask = step.qa.ask;
-      const earlierRoles = flow.steps.slice(0, i).map((s) => s.role);
-      if (!earlierRoles.includes(ask)) {
-        throw new Error(`flow "${flowName}": step "${step.role}" qa.ask "${ask}" must reference an earlier step's role`);
-      }
-    }
+    validateFlowQa(flowName, flow);
   }
   return config;
 }

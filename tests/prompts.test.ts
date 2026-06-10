@@ -60,4 +60,10 @@ describe('custom prompt', () => {
     expect(buildStepPrompt('x', { ...ctx, qaEnabled: true })).toContain('QUESTION:');
     expect(buildStepPrompt('x', ctx)).not.toContain('QUESTION:');
   });
+
+  it('reminds custom-prompt plan/review steps of their required artifact', () => {
+    const p = buildStepPrompt('plan', { ...ctx, customPrompt: 'My own planning ritual.' });
+    expect(p).toContain('MUST write .orca/tasks/1/plan.md');
+    expect(buildStepPrompt('free-role', ctx)).not.toContain('Required output');
+  });
 });

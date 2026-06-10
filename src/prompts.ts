@@ -20,10 +20,12 @@ const QA_PROTOCOL = [
 export function buildStepPrompt(role: string, ctx: PromptCtx): string {
   const qa = ctx.qaEnabled ? `\n\n${QA_PROTOCOL}` : '';
   if (ctx.customPrompt) {
+    const artifact = requiredArtifact(role);
     return [
       ctx.customPrompt.trim(),
       `Original task: ${ctx.taskPrompt}`,
       `Shared artifacts live in ${ctx.taskDirRel}/.`,
+      ...(artifact ? [`Required output: you MUST write ${ctx.taskDirRel}/${artifact}.`] : []),
     ].join('\n\n') + qa;
   }
   if (role === 'plan') {
