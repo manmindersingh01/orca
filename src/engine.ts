@@ -29,7 +29,10 @@ export type GateDecision =
 export type UiEvent =
   | { type: 'task'; taskId: number; status: TaskStatus }
   | { type: 'step'; idx: number; role: string; provider: ProviderName; model?: string; status: StepStatus }
-  | { type: 'message'; sender: Sender; kind: MessageKind; text: string };
+  | { type: 'message'; sender: Sender; kind: MessageKind; text: string; tone?: 'tool' | 'tool-fail' }
+  | { type: 'delta'; sender: Sender; channel: 'text' | 'thinking'; text: string }
+  | { type: 'thinking'; sender: Sender; text: string }
+  | { type: 'usage'; stepIdx: number; inputTokens: number; outputTokens: number };
 
 export interface EngineIO {
   event(e: UiEvent): void;
@@ -207,12 +210,29 @@ export class Engine {
     const { db, io } = this.deps;
     return (e) => {
       if (e.kind === 'session') db.setStepSession(step.id, e.sessionId);
-      if (e.kind === 'usage') db.addStepTokens(step.id, e.inputTokens, e.outputTokens);
+      if (e.kind === 'usage') {
+        db.addStepTokens(step.id, e.inputTokens, e.outputTokens);
+        io.event({ type: 'usage', stepIdx: step.idx, inputTokens: e.inputTokens, outputTokens: e.outputTokens });
+      }
+      if (e.kind === 'delta') io.event({ type: 'delta', sender: step.provider, channel: e.channel, text: e.text });
       if (e.kind === 'text') {
         db.addMessage({ taskId: task.id, stepId: step.id, sender: step.provider, kind: 'output', content: e.text });
         io.event({ type: 'message', sender: step.provider, kind: 'output', text: e.text });
       }
-      if (e.kind === 'tool') io.event({ type: 'message', sender: step.provider, kind: 'output', text: `[tool] ${e.name}` });
+      if (e.kind === 'thinking') {
+        db.addMessage({ taskId: task.id, stepId: step.id, sender: step.provider, kind: 'output', content: `(thinking) ${e.text}` });
+        io.event({ type: 'thinking', sender: step.provider, text: e.text });
+      }
+      if (e.kind === 'tool') {
+        const line = e.detail ? `⚙ ${e.name}: ${e.detail}` : `⚙ ${e.name}`;
+        db.addMessage({ taskId: task.id, stepId: step.id, sender: step.provider, kind: 'output', content: line });
+        io.event({ type: 'message', sender: step.provider, kind: 'output', text: line, tone: 'tool' });
+      }
+      if (e.kind === 'tool-done') {
+        const line = `⚙ ${e.detail ?? e.name} → ${e.ok ? 'ok' : 'FAIL'}`;
+        db.addMessage({ taskId: task.id, stepId: step.id, sender: step.provider, kind: 'output', content: line });
+        io.event({ type: 'message', sender: step.provider, kind: 'output', text: line, tone: e.ok ? 'tool' : 'tool-fail' });
+      }
     };
   }
 
