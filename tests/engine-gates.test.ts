@@ -5,7 +5,7 @@ import { Engine } from '../src/engine.js';
 import { openDb } from '../src/db.js';
 import { FakeProvider } from '../src/adapters/fake.js';
 import type { OrcaConfig } from '../src/types.js';
-import { makeIO, repoDir } from './engine.test.js';
+import { makeIO, repoDir } from './helpers.js';
 
 const GATED: OrcaConfig = {
   flows: {
