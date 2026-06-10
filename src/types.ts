@@ -31,8 +31,11 @@ export interface Route {
 
 export type StepEvent =
   | { kind: 'session'; sessionId: string }
+  | { kind: 'delta'; channel: 'text' | 'thinking'; text: string }
   | { kind: 'text'; text: string }
-  | { kind: 'tool'; name: string }
+  | { kind: 'thinking'; text: string }
+  | { kind: 'tool'; name: string; detail?: string }
+  | { kind: 'tool-done'; name: string; detail?: string; ok: boolean }
   | { kind: 'usage'; inputTokens: number; outputTokens: number }
   | { kind: 'error'; message: string };
 
