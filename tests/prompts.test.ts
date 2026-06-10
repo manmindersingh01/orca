@@ -33,3 +33,31 @@ describe('prompts', () => {
     expect(answerPrompt('use b')).toContain('use b');
   });
 });
+
+describe('custom prompt', () => {
+  const ctx = {
+    taskPrompt: 'add rate limiting',
+    taskDirRel: '.orca/tasks/1',
+    qaEnabled: false,
+    customPrompt: 'Write vitest tests for every criterion. Do not touch src/.',
+  };
+
+  it('replaces the role template body but appends task and artifact context', () => {
+    const p = buildStepPrompt('write-tests', ctx);
+    expect(p).toContain('Do not touch src/.');
+    expect(p).toContain('Original task: add rate limiting');
+    expect(p).toContain('.orca/tasks/1');
+    expect(p).not.toContain('Task (role: write-tests)'); // generic template not used
+  });
+
+  it('overrides even built-in role templates', () => {
+    const p = buildStepPrompt('plan', { ...ctx, customPrompt: 'My own planning ritual.' });
+    expect(p).toContain('My own planning ritual.');
+    expect(p).not.toContain('You are the planner');
+  });
+
+  it('appends the QUESTION protocol when qa is enabled', () => {
+    expect(buildStepPrompt('x', { ...ctx, qaEnabled: true })).toContain('QUESTION:');
+    expect(buildStepPrompt('x', ctx)).not.toContain('QUESTION:');
+  });
+});
