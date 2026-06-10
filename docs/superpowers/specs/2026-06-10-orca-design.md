@@ -59,8 +59,12 @@ interface is the seam allowing a per-provider move to SDKs later.
   (plan / execute / review / custom), `provider`, `model`, `gate` (pause for
   user approval), `qa` (which prior step it may interrogate, max rounds).
 - **Routing rule** — deterministic override evaluated when a step starts.
-  Match on: step role, file-path globs the task touches, explicit task tags.
-  First matching rule wins; otherwise the step's declared provider/model holds.
+  Match on: step role, file-path globs, explicit task tags. First matching rule
+  wins; otherwise the step's declared provider/model holds. Path globs are
+  matched against a known path set, in priority order: paths passed at run time
+  (`orca run … --paths "server/**"`), else a `## Files` list in the preceding
+  step's artifact (the plan template asks the planner to emit one). If neither
+  exists, path-based rules simply don't match — no guessing.
 - **Task** — one run of a flow against a repo. Owns workspace dir
   `.orca/tasks/<id>/` (artifacts: `plan.md`, `report.md`, step logs) and rows in
   SQLite.
