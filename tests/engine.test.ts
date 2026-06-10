@@ -152,6 +152,13 @@ describe('inline flows & snapshots', () => {
     expect(JSON.parse(db.getTask(taskId).flow_json!)).toEqual(CONFIG.flows['plan-exec']);
   });
 
+  it('resume of a wizard task with a corrupt snapshot names the task id', async () => {
+    const db = openDb(':memory:');
+    const taskId = db.createTask({ flow: '(wizard)', prompt: 'x', repo: repoDir(), tags: [], paths: [], flowJson: '{corrupt' });
+    const engine = new Engine({ db, config: { flows: {}, rules: [] }, providers: { claude: new FakeProvider('claude', []), codex: new FakeProvider('codex', []) }, io: makeIO() });
+    await expect(engine.resumeTask(taskId)).rejects.toThrow(new RegExp(`cannot resume task #${taskId}`));
+  });
+
   it('rejects an inline flow whose qa.ask names a missing/later role', async () => {
     const db = openDb(':memory:');
     const engine = new Engine({ db, config: { flows: {}, rules: [] }, providers: { claude: new FakeProvider('claude', []), codex: new FakeProvider('codex', []) }, io: makeIO() });

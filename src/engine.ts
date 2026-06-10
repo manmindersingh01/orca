@@ -93,7 +93,12 @@ export class Engine {
   async resumeTask(taskId: number, stepOverrides: Record<string, Route> = {}): Promise<void> {
     const { db } = this.deps;
     const task = db.getTask(taskId);
-    const flow = parseFlowSnapshot(task.flow_json) ?? this.flow(task.flow);
+    let flow: FlowDef;
+    try {
+      flow = parseFlowSnapshot(task.flow_json) ?? this.flow(task.flow);
+    } catch {
+      throw new Error(`cannot resume task #${taskId}: its flow snapshot is unusable and flow "${task.flow}" is not in the config`);
+    }
     this.validateOverrides(flow, stepOverrides);
     ensureTaskDir(task.repo, taskId); // covers a crash between createTask and ensureTaskDir
     const steps = db.getSteps(taskId);
