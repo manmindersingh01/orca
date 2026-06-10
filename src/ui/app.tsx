@@ -3,7 +3,7 @@ import { Box, Text, render, useInput, useStdin, useStdout } from 'ink';
 import TextInput from 'ink-text-input';
 import { execaSync } from 'execa';
 import type { EngineIO, GateDecision, GateRequest, UiEvent } from '../engine.js';
-import { applyEvent, formatTokens, initialLive, spinnerFrame } from './live.js';
+import { applyEvent, estimateRows, formatTokens, initialLive, spinnerFrame } from './live.js';
 
 interface StepView {
   idx: number;
@@ -137,6 +137,14 @@ function App({ subscribe }: { subscribe: (l: Listener) => void }) {
   const totalRows = stdout?.rows ?? 40;
   const transcriptRows = Math.max(8, totalRows - steps.length - 10);
 
+  const innerWidth = (stdout?.columns ?? 80) - 6; // borders + padding + sender tag slack
+  const visible = messages.slice(-Math.max(10, transcriptRows));
+  const contentRows = estimateRows(
+    [...visible.map((m) => `[${m.sender}] ${m.text}`), ...(live.tail ? [live.tail] : [])],
+    innerWidth,
+  );
+  const transcriptHeight = Math.min(transcriptRows, Math.max(3, contentRows + 2)); // +2 for the border rows
+
   return (
     <Box flexDirection="column">
       <Box borderStyle="round" flexDirection="column" paddingX={1}>
@@ -158,16 +166,22 @@ function App({ subscribe }: { subscribe: (l: Listener) => void }) {
         flexDirection="column"
         justifyContent="flex-end"
         paddingX={1}
-        height={transcriptRows}
+        height={transcriptHeight}
         overflow="hidden"
       >
-        {messages.slice(-Math.max(10, transcriptRows)).map(line)}
-        {live.tail !== '' ? (
-          <Text dimColor italic={live.tailChannel === 'thinking'} wrap="wrap">
-            {live.tailChannel === 'thinking' ? '∴ ' : ''}
-            {live.tail}▌
-          </Text>
-        ) : null}
+        {visible.length === 0 && !live.tail ? (
+          <Text dimColor>waiting for output…</Text>
+        ) : (
+          <>
+            {visible.map(line)}
+            {live.tail !== '' ? (
+              <Text dimColor italic={live.tailChannel === 'thinking'} wrap="wrap">
+                {live.tailChannel === 'thinking' ? '∴ ' : ''}
+                {live.tail}▌
+              </Text>
+            ) : null}
+          </>
+        )}
       </Box>
       <Box borderStyle="round" paddingX={1} flexDirection="column">
         {gate ? (
