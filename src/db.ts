@@ -16,6 +16,7 @@ export interface TaskRow {
   status: TaskStatus;
   created_at: string;
   finished_at: string | null;
+  flow_json: string | null;
 }
 
 export interface StepRow {
@@ -47,7 +48,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   flow TEXT NOT NULL, prompt TEXT NOT NULL, repo TEXT NOT NULL,
   tags TEXT NOT NULL DEFAULT '[]', paths TEXT NOT NULL DEFAULT '[]',
-  status TEXT NOT NULL, created_at TEXT NOT NULL, finished_at TEXT
+  status TEXT NOT NULL, created_at TEXT NOT NULL, finished_at TEXT, flow_json TEXT
 );
 CREATE TABLE IF NOT EXISTS steps (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -81,11 +82,17 @@ export function openDb(path: string) {
   sql.pragma('journal_mode = WAL');
   sql.exec(SCHEMA);
 
+  // v1 databases predate flow_json; CREATE TABLE IF NOT EXISTS won't add it.
+  const taskCols = sql.pragma('table_info(tasks)') as Array<{ name: string }>;
+  if (!taskCols.some((c) => c.name === 'flow_json')) {
+    sql.exec('ALTER TABLE tasks ADD COLUMN flow_json TEXT');
+  }
+
   return {
-    createTask(t: { flow: string; prompt: string; repo: string; tags: string[]; paths: string[] }): number {
+    createTask(t: { flow: string; prompt: string; repo: string; tags: string[]; paths: string[]; flowJson?: string }): number {
       const r = sql
-        .prepare('INSERT INTO tasks (flow, prompt, repo, tags, paths, status, created_at) VALUES (?,?,?,?,?,?,?)')
-        .run(t.flow, t.prompt, t.repo, JSON.stringify(t.tags), JSON.stringify(t.paths), 'running', now());
+        .prepare('INSERT INTO tasks (flow, prompt, repo, tags, paths, status, created_at, flow_json) VALUES (?,?,?,?,?,?,?,?)')
+        .run(t.flow, t.prompt, t.repo, JSON.stringify(t.tags), JSON.stringify(t.paths), 'running', now(), t.flowJson ?? null);
       return Number(r.lastInsertRowid);
     },
     getTask(id: number): TaskRow {
