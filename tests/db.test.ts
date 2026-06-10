@@ -1,3 +1,7 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
 import { openDb } from '../src/db.js';
 
@@ -70,5 +74,38 @@ describe('db', () => {
 
   it('getTask throws a clear error for a missing id', () => {
     expect(() => db().getTask(999)).toThrow(/no task #999/);
+  });
+});
+
+describe('flow_json', () => {
+  it('stores and returns the snapshot', () => {
+    const d = db();
+    const id = d.createTask({ flow: '(wizard)', prompt: 'p', repo: '/r', tags: [], paths: [], flowJson: '{"steps":[]}' });
+    expect(d.getTask(id).flow_json).toBe('{"steps":[]}');
+  });
+
+  it('is null when not provided', () => {
+    const d = db();
+    const id = d.createTask({ flow: 'f', prompt: 'p', repo: '/r', tags: [], paths: [] });
+    expect(d.getTask(id).flow_json).toBeNull();
+  });
+
+  it('migrates a v1 database missing the column', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'orca-mig-')), 'orca.db');
+    const legacy = new Database(file);
+    legacy.exec(
+      `CREATE TABLE tasks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        flow TEXT NOT NULL, prompt TEXT NOT NULL, repo TEXT NOT NULL,
+        tags TEXT NOT NULL DEFAULT '[]', paths TEXT NOT NULL DEFAULT '[]',
+        status TEXT NOT NULL, created_at TEXT NOT NULL, finished_at TEXT
+      );
+      INSERT INTO tasks (flow, prompt, repo, status, created_at) VALUES ('old', 'p', '/r', 'done', 't');`,
+    );
+    legacy.close();
+    const d = openDb(file); // must ALTER TABLE, not crash
+    expect(d.getTask(1).flow_json).toBeNull();
+    const id = d.createTask({ flow: 'new', prompt: 'p', repo: '/r', tags: [], paths: [], flowJson: '{}' });
+    expect(d.getTask(id).flow_json).toBe('{}');
   });
 });

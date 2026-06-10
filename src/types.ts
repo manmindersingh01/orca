@@ -4,6 +4,8 @@ export interface StepDef {
   role: string;
   provider: ProviderName;
   model?: string;
+  /** Custom instructions replacing the built-in role template (task/artifact context still appended). */
+  prompt?: string;
   gate?: boolean;
   qa?: { ask: string; max_rounds: number };
 }

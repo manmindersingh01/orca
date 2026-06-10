@@ -36,19 +36,45 @@ async function makeIO(noUi: boolean): Promise<{ io: EngineIO; done: () => void }
   return createTuiIO();
 }
 
+async function wizardRun(repo: string): Promise<void> {
+  if (!process.stdin.isTTY) throw new Error('the wizard needs an interactive terminal');
+  const { repoDir, db, config, providers } = setup(repo);
+  const { runWizard } = await import('./ui/wizard.js');
+  const result = await runWizard();
+  if (!result) return; // cancelled at the hub
+  const { io, done } = await makeIO(false);
+  let status = '';
+  try {
+    const taskId = await new Engine({ db, config, providers, io }).runTask({
+      flow: '(wizard)',
+      flowDef: result.flowDef,
+      prompt: result.taskPrompt,
+      repo: repoDir,
+      tags: [],
+      paths: [],
+    });
+    status = `task #${taskId}: ${db.getTask(taskId).status}`;
+  } finally {
+    done();
+  }
+  console.log(status);
+}
+
 export function buildProgram(): Command {
   const program = new Command().name('orca').description('Cross-subscription AI coding orchestrator');
 
   program
     .command('run')
-    .argument('<flow>', 'flow name from flows.yaml')
-    .argument('<prompt...>', 'task prompt')
+    .argument('[flow]', 'flow name from flows.yaml (omit to launch the wizard)')
+    .argument('[prompt...]', 'task prompt')
     .option('--repo <dir>', 'target repository', '.')
     .option('--tag <tag...>', 'routing tags', [])
     .option('--path <glob...>', 'known path set for routing rules', [])
     .option('--step <override...>', 'role=provider[:model] inline override', [])
     .option('--no-ui', 'plain streaming logs instead of the TUI')
-    .action(async (flow: string, promptParts: string[], opts) => {
+    .action(async (flow: string | undefined, promptParts: string[] | undefined, opts) => {
+      if (!flow) return wizardRun(opts.repo);
+      if (!promptParts || promptParts.length === 0) throw new Error('missing task prompt — usage: orca run <flow> "<task>"');
       const { repoDir, db, config, providers } = setup(opts.repo);
       const stepOverrides = parseStepOverrides(opts.step);
       const { io, done } = await makeIO(!opts.ui);
@@ -68,6 +94,12 @@ export function buildProgram(): Command {
       }
       console.log(status!);
     });
+
+  program
+    .command('new')
+    .description('define a flow interactively and run it (not saved)')
+    .option('--repo <dir>', 'target repository', '.')
+    .action(async (opts) => wizardRun(opts.repo));
 
   program
     .command('resume')

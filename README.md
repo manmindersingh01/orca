@@ -42,9 +42,27 @@ rules:
 > Add `.orca/` to the target repo's `.gitignore` unless you want task
 > artifacts committed.
 
+Each step accepts an optional `prompt:` — your own instructions that replace
+the built-in role template (the task, artifact directory, and QUESTION
+protocol are still appended automatically):
+
+```yaml
+      - role: write-tests
+        provider: codex
+        prompt: |
+          Read plan.md and the implemented code. Write vitest tests for every
+          acceptance criterion. Do not modify src/.
+```
+
+`orca new` builds a one-off flow interactively (steps, providers, models,
+instructions, gates, Q&A) and runs it immediately. Wizard flows are not saved
+to flows.yaml, but every run snapshots its flow into the task record, so
+`orca resume/show/history` work for them like any other run.
+
 ## Use
 
 ```bash
+orca new                           # define a flow interactively, run it once
 orca doctor --live                 # verify both CLIs are installed + authed
 orca run plan-claude-exec-codex "add rate limiting to the API" --repo .
 orca run plan-claude-exec-codex "fix the navbar" --tag frontend --no-ui

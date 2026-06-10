@@ -99,3 +99,74 @@ describe('Engine happy path', () => {
     expect(db.getStep(taskId, 0)!.status).toBe('failed');
   });
 });
+
+describe('inline flows & snapshots', () => {
+  const INLINE: import('../src/types.js').FlowDef = {
+    steps: [
+      { role: 'do-it', provider: 'codex', prompt: 'Custom marching orders. Do exactly this.' },
+    ],
+  };
+
+  it('runs an inline flowDef, snapshots it, and sends the custom prompt', async () => {
+    const repo = repoDir();
+    const db = openDb(':memory:');
+    const codex = new FakeProvider('codex', [{ finalText: 'did it' }]);
+    const claude = new FakeProvider('claude', []);
+    const engine = new Engine({ db, config: { flows: {}, rules: [] }, providers: { claude, codex }, io: makeIO() });
+
+    const taskId = await engine.runTask({ flow: '(wizard)', flowDef: INLINE, prompt: 'the task', repo, tags: [], paths: [] });
+
+    expect(db.getTask(taskId).status).toBe('done');
+    expect(JSON.parse(db.getTask(taskId).flow_json!)).toEqual(INLINE);
+    expect(codex.calls[0].prompt).toContain('Custom marching orders.');
+    expect(codex.calls[0].prompt).toContain('Original task: the task');
+  });
+
+  it('resumeTask resumes from the snapshot when the flow name is not in config', async () => {
+    const repo = repoDir();
+    const db = openDb(':memory:');
+    const taskId = db.createTask({
+      flow: '(wizard)', prompt: 'the task', repo, tags: [], paths: [],
+      flowJson: JSON.stringify(INLINE),
+    });
+    db.createStep({ taskId, idx: 0, role: 'do-it', provider: 'codex' }); // left 'running', no session → fresh run
+    const codex = new FakeProvider('codex', [{ finalText: 'finished' }]);
+    const claude = new FakeProvider('claude', []);
+    const engine = new Engine({ db, config: { flows: {}, rules: [] }, providers: { claude, codex }, io: makeIO() });
+
+    await engine.resumeTask(taskId);
+
+    expect(db.getTask(taskId).status).toBe('done');
+    expect(codex.calls[0].prompt).toContain('Custom marching orders.');
+  });
+
+  it('named flows are snapshotted too', async () => {
+    const repo = repoDir();
+    const db = openDb(':memory:');
+    const claude = new FakeProvider('claude', [{ finalText: 'planned', onCall: planWriter(repo, 1) }]);
+    const codex = new FakeProvider('codex', [{ finalText: 'done' }]);
+    const engine = new Engine({ db, config: CONFIG, providers: { claude, codex }, io: makeIO() });
+
+    const taskId = await engine.runTask({ flow: 'plan-exec', prompt: 'x', repo, tags: [], paths: [] });
+
+    expect(JSON.parse(db.getTask(taskId).flow_json!)).toEqual(CONFIG.flows['plan-exec']);
+  });
+
+  it('resume of a wizard task with a corrupt snapshot names the task id', async () => {
+    const db = openDb(':memory:');
+    const taskId = db.createTask({ flow: '(wizard)', prompt: 'x', repo: repoDir(), tags: [], paths: [], flowJson: '{corrupt' });
+    const engine = new Engine({ db, config: { flows: {}, rules: [] }, providers: { claude: new FakeProvider('claude', []), codex: new FakeProvider('codex', []) }, io: makeIO() });
+    await expect(engine.resumeTask(taskId)).rejects.toThrow(new RegExp(`cannot resume task #${taskId}`));
+  });
+
+  it('rejects an inline flow whose qa.ask names a missing/later role', async () => {
+    const db = openDb(':memory:');
+    const engine = new Engine({ db, config: { flows: {}, rules: [] }, providers: { claude: new FakeProvider('claude', []), codex: new FakeProvider('codex', []) }, io: makeIO() });
+    const bad: import('../src/types.js').FlowDef = {
+      steps: [{ role: 'exec', provider: 'codex', qa: { ask: 'plan', max_rounds: 2 } }],
+    };
+    await expect(
+      engine.runTask({ flow: '(wizard)', flowDef: bad, prompt: 'x', repo: repoDir(), tags: [], paths: [] }),
+    ).rejects.toThrow(/qa.ask "plan"/);
+  });
+});
