@@ -54,10 +54,11 @@ a flow interactively — steps, providers, models, and each step's instructions
   directly and `flow` is the display name `(wizard)`. When absent, the flow is
   resolved from config as today — and still snapshotted.
 - `resumeTask` reads the snapshot (parsed and validated with the same zod step
-  schema as config). Legacy rows without a snapshot fall back to the config
-  lookup. Consequence: editing `flows.yaml` mid-task can no longer corrupt an
-  in-flight run (latent v1 bug, fixed by this design).
-- Snapshot parse failure on resume → clear one-line error, not a crash.
+  schema as config). Rows without a usable snapshot (legacy, or corrupt JSON)
+  fall back to the config lookup; if the flow name is missing there too, a
+  clear one-line error names the task id. Consequence: editing `flows.yaml`
+  mid-task can no longer corrupt an in-flight run (latent v1 bug, fixed by
+  this design).
 
 ### 3. Wizard UX (Ink)
 
