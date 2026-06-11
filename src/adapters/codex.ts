@@ -60,12 +60,17 @@ export class CodexProvider implements Provider {
     return ['--json', '--sandbox', 'workspace-write', '--skip-git-repo-check', ...(model ? ['-m', model] : [])];
   }
 
+  // `codex exec resume` rejects --sandbox (verified live 2026-06-11); sandbox_mode goes via -c.
+  private resumeFlags(model?: string): string[] {
+    return ['--json', '-c', 'sandbox_mode="workspace-write"', '--skip-git-repo-check', ...(model ? ['-m', model] : [])];
+  }
+
   run(opts: RunOpts, onEvent?: (e: StepEvent) => void): Promise<StepResult> {
     return this.exec(['exec', opts.prompt, ...this.flags(opts.model)], opts.cwd, onEvent);
   }
 
   resume(sessionId: string, opts: RunOpts, onEvent?: (e: StepEvent) => void): Promise<StepResult> {
-    return this.exec(['exec', 'resume', sessionId, opts.prompt, ...this.flags(opts.model)], opts.cwd, onEvent);
+    return this.exec(['exec', 'resume', sessionId, opts.prompt, ...this.resumeFlags(opts.model)], opts.cwd, onEvent);
   }
 
   private async exec(args: string[], cwd: string, onEvent?: (e: StepEvent) => void): Promise<StepResult> {

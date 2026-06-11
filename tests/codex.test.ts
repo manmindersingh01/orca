@@ -45,6 +45,9 @@ describe('CodexProvider', () => {
     await new CodexProvider(fakeSpawn(captured)).resume('019eb0c7-c222', { prompt: 'and then?', cwd: '/r' });
     expect(captured.args.slice(0, 4)).toEqual(['exec', 'resume', '019eb0c7-c222', 'and then?']);
     expect(captured.args).toContain('--json');
+    expect(captured.args).not.toContain('--sandbox'); // resume rejects it (live failure 2026-06-11)
+    expect(captured.args).toContain('-c');
+    expect(captured.args).toContain('sandbox_mode="workspace-write"');
   });
 
   it('emits error and rejects on turn.failed', async () => {
