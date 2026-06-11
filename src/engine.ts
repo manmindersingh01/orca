@@ -248,8 +248,10 @@ export class Engine {
     }
   }
 
-  /** Persists session/usage/output events for a step and forwards them to the UI. */
-  private stepEventSink(task: TaskRow, step: StepRow): (e: StepEvent) => void {
+  /** Persists session/usage/output events for a step and forwards them to the UI.
+   *  `skipText` drops final-text events for turns whose text is persisted elsewhere
+   *  (qa answer turns store it as kind 'answer'; a full sink would duplicate it). */
+  private stepEventSink(task: TaskRow, step: StepRow, opts: { skipText?: boolean } = {}): (e: StepEvent) => void {
     const { db, io } = this.deps;
     return (e) => {
       if (e.kind === 'session') db.setStepSession(step.id, e.sessionId);
@@ -258,7 +260,7 @@ export class Engine {
         io.event({ type: 'usage', stepIdx: step.idx, inputTokens: e.inputTokens, outputTokens: e.outputTokens });
       }
       if (e.kind === 'delta') io.event({ type: 'delta', sender: step.provider, channel: e.channel, text: e.text });
-      if (e.kind === 'text') {
+      if (e.kind === 'text' && !opts.skipText) {
         db.addMessage({ taskId: task.id, stepId: step.id, sender: step.provider, kind: 'output', content: e.text });
         io.event({ type: 'message', sender: step.provider, kind: 'output', text: e.text });
       }
@@ -301,15 +303,15 @@ export class Engine {
       let answerSender: Sender;
       if (stepDef.qa && rounds < maxRounds && target?.session_id) {
         const targetProvider = providers[target.provider];
+        // Full sink keyed to the TARGET step: persists the rotated session id
+        // (claude --resume mints a NEW session id per resumed turn; losing it forks
+        // the next round from a stale session) and streams/persists the target's
+        // tool/thinking/usage activity. skipText: the answer text is stored below
+        // as kind 'answer'; a text row here would duplicate it.
         const ans = await targetProvider.resume(
           target.session_id,
           { prompt: forwardQuestionPrompt(stepDef.role, question, taskDirRel(task.id)), cwd: task.repo, model: target.model ?? undefined },
-          (e) => {
-            // claude --resume mints a NEW session id per resumed turn; persist it
-            // or the next round forks from a stale session that never saw this one.
-            if (e.kind === 'session') db.setStepSession(target.id, e.sessionId);
-            if (e.kind === 'usage') db.addStepTokens(target.id, e.inputTokens, e.outputTokens);
-          },
+          this.stepEventSink(task, target, { skipText: true }),
         );
         answer = ans.finalText;
         answerSender = target.provider;
@@ -371,11 +373,15 @@ export class Engine {
       if (d.action === 'answer') {
         db.addMessage({ taskId: task.id, stepId: step.id, sender: 'user', kind: 'gate-note', content: d.text });
         if (!result.sessionId) throw new Error('no session to send feedback to');
+        // UI-only: the step row is already 'done', but the revision streams now —
+        // without these the TUI spinner is off and the status line reads "idle".
+        io.event({ type: 'step', idx, role: stepDef.role, provider: step.provider, model: step.model ?? undefined, status: 'running' });
         result = await providers[step.provider].resume(
           result.sessionId,
           { prompt: feedbackPrompt(d.text), cwd: task.repo, model: step.model ?? undefined },
           onEvent,
         );
+        io.event({ type: 'step', idx, role: stepDef.role, provider: step.provider, model: step.model ?? undefined, status: 'done' });
         continue;
       }
       db.setTaskStatus(task.id, 'running');
