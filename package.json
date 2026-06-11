@@ -1,7 +1,14 @@
 {
   "name": "orca",
-  "version": "0.0.1",
-  "description": "Cross-subscription AI coding orchestrator (Claude Code + Codex)",
+  "version": "0.1.0",
+  "description": "Cross-subscription AI coding orchestrator — route flows across Claude Code and Codex, let them talk to each other, keep every conversation",
+  "license": "MIT",
+  "author": "Manminder Singh",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/manmindersingh01/orca.git"
+  },
+  "keywords": ["ai", "orchestrator", "claude", "codex", "cli", "tui", "agents"],
   "type": "module",
   "bin": { "orca": "dist/bin.js" },
   "scripts": {
