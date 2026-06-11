@@ -124,6 +124,28 @@ export function buildProgram(): Command {
     });
 
   program
+    .command('continue')
+    .argument('<taskId>', 'finished task to give feedback to', (v: string) => Number.parseInt(v, 10))
+    .argument('<feedback...>', 'what to change')
+    .option('--step <role>', 'which step session to continue (default: last step with a session)')
+    .option('--repo <dir>', 'target repository', '.')
+    .option('--no-ui', 'plain streaming logs')
+    .action(async (taskId: number, feedbackParts: string[], opts) => {
+      const { db, config, providers } = setup(opts.repo);
+      const { io, done } = await makeIO(!opts.ui);
+      let status: string;
+      try {
+        await new Engine({ db, config, providers, io }).continueTask(taskId, feedbackParts.join(' '), opts.step);
+        const finalStatus = db.getTask(taskId).status;
+        status = `task #${taskId}: ${finalStatus}`;
+        if (finalStatus === 'failed' || finalStatus === 'aborted') process.exitCode = 1;
+      } finally {
+        done();
+      }
+      console.log(status!);
+    });
+
+  program
     .command('retry')
     .argument('<taskId>', 'task with a failed step', (v: string) => Number.parseInt(v, 10))
     .option('--repo <dir>', 'target repository', '.')

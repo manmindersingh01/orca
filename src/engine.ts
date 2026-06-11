@@ -129,6 +129,47 @@ export class Engine {
     await this.runFrom(taskId, flow.steps, firstIncomplete, stepOverrides);
   }
 
+  /** Sends user feedback into a finished (or failed) task's persisted step session. */
+  async continueTask(taskId: number, feedback: string, role?: string): Promise<void> {
+    const { db, io, providers } = this.deps;
+    const task = db.getTask(taskId);
+    const flow = parseFlowSnapshot(task.flow_json) ?? this.flow(task.flow);
+    const steps = db.getSteps(taskId);
+    const step = role
+      ? steps.find((s) => s.role === role)
+      : [...steps].reverse().find((s) => s.session_id != null);
+    if (!step) throw new Error(role ? `task #${taskId} has no step with role "${role}"` : `task #${taskId} has no resumable step session`);
+    if (!step.session_id) throw new Error(`step "${step.role}" of task #${taskId} has no saved session`);
+    const stepDef: StepDef = flow.steps[step.idx] ?? { role: step.role, provider: step.provider };
+
+    db.addMessage({ taskId, stepId: step.id, sender: 'user', kind: 'gate-note', content: feedback });
+    io.event({ type: 'message', sender: 'user', kind: 'gate-note', text: feedback });
+    db.setTaskStatus(taskId, 'running');
+    io.event({ type: 'task', taskId, status: 'running' });
+    db.setStepStatus(step.id, 'running');
+    io.event({ type: 'step', idx: step.idx, role: step.role, provider: step.provider, model: step.model ?? undefined, status: 'running' });
+
+    const sink = this.stepEventSink(task, step);
+    try {
+      const result = await providers[step.provider].resume(
+        step.session_id,
+        { prompt: feedbackPrompt(feedback), cwd: task.repo, model: step.model ?? undefined },
+        sink,
+      );
+      const qaResult = await this.qaLoop(task, stepDef, step, result, sink);
+      if (!qaResult) return; // aborted at a qa gate; status already set
+      db.setStepStatus(step.id, 'done');
+      io.event({ type: 'step', idx: step.idx, role: step.role, provider: step.provider, model: step.model ?? undefined, status: 'done' });
+      db.setTaskStatus(taskId, 'done');
+      io.event({ type: 'task', taskId, status: 'done' });
+    } catch (err) {
+      db.setStepStatus(step.id, 'failed', err instanceof Error ? err.message : String(err));
+      db.setTaskStatus(taskId, 'failed');
+      io.event({ type: 'task', taskId, status: 'failed' });
+      throw err;
+    }
+  }
+
   private async runFrom(taskId: number, steps: StepDef[], startIdx: number, overrides: Record<string, Route>): Promise<void> {
     const { db, io } = this.deps;
     const flowRoles = steps.map((s) => s.role);
