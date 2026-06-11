@@ -88,7 +88,9 @@ export function buildProgram(): Command {
           paths: opts.path,
           stepOverrides,
         });
-        status = `task #${taskId}: ${db.getTask(taskId).status}`;
+        const finalStatus = db.getTask(taskId).status;
+        status = `task #${taskId}: ${finalStatus}`;
+        if (finalStatus === 'failed' || finalStatus === 'aborted') process.exitCode = 1;
       } finally {
         done();
       }
@@ -112,7 +114,9 @@ export function buildProgram(): Command {
       let status: string;
       try {
         await new Engine({ db, config, providers, io }).resumeTask(taskId);
-        status = `task #${taskId}: ${db.getTask(taskId).status}`;
+        const finalStatus = db.getTask(taskId).status;
+        status = `task #${taskId}: ${finalStatus}`;
+        if (finalStatus === 'failed' || finalStatus === 'aborted') process.exitCode = 1;
       } finally {
         done();
       }
@@ -132,7 +136,9 @@ export function buildProgram(): Command {
       let status: string;
       try {
         await new Engine({ db, config, providers, io }).resumeTask(taskId, stepOverrides);
-        status = `task #${taskId}: ${db.getTask(taskId).status}`;
+        const finalStatus = db.getTask(taskId).status;
+        status = `task #${taskId}: ${finalStatus}`;
+        if (finalStatus === 'failed' || finalStatus === 'aborted') process.exitCode = 1;
       } finally {
         done();
       }
