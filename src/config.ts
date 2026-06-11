@@ -16,6 +16,7 @@ const stepSchema = z.object({
   prompt: z.string().optional(),
   gate: z.boolean().optional(),
   qa: z.object({ ask: z.string().min(1), max_rounds: z.number().int().positive() }).optional(),
+  sandbox: z.enum(['read-only', 'workspace-write', 'danger-full-access']).optional(),
 });
 
 export const flowDefSchema = z.object({ steps: z.array(stepSchema).min(1) });

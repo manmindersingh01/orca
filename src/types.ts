@@ -1,5 +1,7 @@
 export type ProviderName = 'claude' | 'codex';
 
+export type SandboxMode = 'read-only' | 'workspace-write' | 'danger-full-access';
+
 export interface StepDef {
   role: string;
   provider: ProviderName;
@@ -8,6 +10,7 @@ export interface StepDef {
   prompt?: string;
   gate?: boolean;
   qa?: { ask: string; max_rounds: number };
+  sandbox?: SandboxMode;
 }
 
 export interface FlowDef {
@@ -50,6 +53,7 @@ export interface RunOpts {
   prompt: string;
   cwd: string;
   model?: string;
+  sandbox?: SandboxMode;
 }
 
 export interface Provider {

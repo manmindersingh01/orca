@@ -175,6 +175,18 @@ describe('inline flows & snapshots', () => {
     expect(codex.calls[1].prompt).toContain('2. frontend ← YOU');
   });
 
+  it('threads the step sandbox into provider calls', async () => {
+    const repo = repoDir();
+    const db = openDb(':memory:');
+    const flowDef: import('../src/types.js').FlowDef = {
+      steps: [{ role: 'go', provider: 'codex', sandbox: 'danger-full-access' }],
+    };
+    const codex = new FakeProvider('codex', [{ finalText: 'done' }]);
+    const engine = new Engine({ db, config: { flows: {}, rules: [] }, providers: { claude: new FakeProvider('claude', []), codex }, io: makeIO() });
+    await engine.runTask({ flow: '(wizard)', flowDef, prompt: 'x', repo, tags: [], paths: [] });
+    expect(codex.calls[0].sandbox).toBe('danger-full-access');
+  });
+
   it('rejects an inline flow whose qa.ask names a missing/later role', async () => {
     const db = openDb(':memory:');
     const engine = new Engine({ db, config: { flows: {}, rules: [] }, providers: { claude: new FakeProvider('claude', []), codex: new FakeProvider('codex', []) }, io: makeIO() });
@@ -184,5 +196,49 @@ describe('inline flows & snapshots', () => {
     await expect(
       engine.runTask({ flow: '(wizard)', flowDef: bad, prompt: 'x', repo: repoDir(), tags: [], paths: [] }),
     ).rejects.toThrow(/qa.ask "plan"/);
+  });
+});
+
+describe('continueTask', () => {
+  it('resumes the last sessioned step with feedback, persists the note, re-runs QA, ends done', async () => {
+    const repo = repoDir();
+    const db = openDb(':memory:');
+    const claude = new FakeProvider('claude', [
+      { finalText: 'planned', onCall: planWriter(repo, 1) },
+      { finalText: 'feedback applied' }, // continue resume turn
+    ]);
+    const codex = new FakeProvider('codex', [{ finalText: 'executed' }]);
+    const engine = new Engine({ db, config: CONFIG, providers: { claude, codex }, io: makeIO() });
+    const taskId = await engine.runTask({ flow: 'plan-exec', prompt: 'x', repo, tags: [], paths: [] });
+    expect(db.getTask(taskId).status).toBe('done');
+
+    await engine.continueTask(taskId, 'use port 5000 instead', 'plan');
+
+    expect(claude.calls.at(-1)).toMatchObject({ type: 'resume', sessionId: 'claude-s1' });
+    expect(claude.calls.at(-1)!.prompt).toContain('use port 5000 instead');
+    expect(db.getMessages(taskId).some((m) => m.kind === 'gate-note' && m.content === 'use port 5000 instead')).toBe(true);
+    expect(db.getTask(taskId).status).toBe('done');
+    expect(db.getStep(taskId, 0)!.status).toBe('done');
+  });
+
+  it('defaults to the LAST step with a session', async () => {
+    const repo = repoDir();
+    const db = openDb(':memory:');
+    const claude = new FakeProvider('claude', [{ finalText: 'planned', onCall: planWriter(repo, 1) }]);
+    const codex = new FakeProvider('codex', [{ finalText: 'executed' }, { finalText: 'tweaked' }]);
+    const engine = new Engine({ db, config: CONFIG, providers: { claude, codex }, io: makeIO() });
+    const taskId = await engine.runTask({ flow: 'plan-exec', prompt: 'x', repo, tags: [], paths: [] });
+
+    await engine.continueTask(taskId, 'tweak it');
+
+    expect(codex.calls.at(-1)).toMatchObject({ type: 'resume', sessionId: 'codex-s1' });
+  });
+
+  it('errors clearly for unknown roles and sessionless tasks', async () => {
+    const db = openDb(':memory:');
+    const taskId = db.createTask({ flow: 'f', prompt: 'x', repo: repoDir(), tags: [], paths: [], flowJson: '{"steps":[{"role":"a","provider":"codex"}]}' });
+    const engine = new Engine({ db, config: { flows: {}, rules: [] }, providers: { claude: new FakeProvider('claude', []), codex: new FakeProvider('codex', []) }, io: makeIO() });
+    await expect(engine.continueTask(taskId, 'x', 'nope')).rejects.toThrow(/no step with role "nope"/);
+    await expect(engine.continueTask(taskId, 'x')).rejects.toThrow(/no resumable step session/);
   });
 });

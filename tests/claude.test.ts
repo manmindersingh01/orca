@@ -47,6 +47,15 @@ describe('ClaudeProvider', () => {
     expect(captured.args).not.toContain('--model');
   });
 
+  it('maps danger-full-access to bypassPermissions; otherwise acceptEdits', async () => {
+    const captured: any = {};
+    await new ClaudeProvider(fakeSpawn(captured)).run({ prompt: 'x', cwd: '/r', sandbox: 'danger-full-access' });
+    expect(captured.args).toContain('bypassPermissions');
+    const captured2: any = {};
+    await new ClaudeProvider(fakeSpawn(captured2)).run({ prompt: 'x', cwd: '/r' });
+    expect(captured2.args).toContain('acceptEdits');
+  });
+
   it('resume prepends --resume <id>', async () => {
     const captured: any = {};
     await new ClaudeProvider(fakeSpawn(captured)).resume('sess-abc', { prompt: 'and then?', cwd: '/r' });

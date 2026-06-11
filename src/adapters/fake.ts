@@ -12,6 +12,7 @@ export interface FakeCall {
   prompt: string;
   model?: string;
   cwd: string;
+  sandbox?: string;
 }
 
 /** Replays scripted turns in order; each run() starts a new session `<name>-s<N>`. */
@@ -29,13 +30,13 @@ export class FakeProvider implements Provider {
   run(opts: RunOpts, onEvent?: (e: StepEvent) => void): Promise<StepResult> {
     this.sessionCount += 1;
     const sessionId = `${this.name}-s${this.sessionCount}`;
-    this.calls.push({ type: 'run', prompt: opts.prompt, model: opts.model, cwd: opts.cwd });
+    this.calls.push({ type: 'run', prompt: opts.prompt, model: opts.model, cwd: opts.cwd, sandbox: opts.sandbox });
     onEvent?.({ kind: 'session', sessionId });
     return this.play(sessionId, opts, onEvent);
   }
 
   resume(sessionId: string, opts: RunOpts, onEvent?: (e: StepEvent) => void): Promise<StepResult> {
-    this.calls.push({ type: 'resume', sessionId, prompt: opts.prompt, model: opts.model, cwd: opts.cwd });
+    this.calls.push({ type: 'resume', sessionId, prompt: opts.prompt, model: opts.model, cwd: opts.cwd, sandbox: opts.sandbox });
     if (this.rotateSessions) {
       // mimics claude --resume minting a new session id per resumed turn
       this.sessionCount += 1;

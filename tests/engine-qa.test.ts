@@ -26,6 +26,14 @@ function planWriter(repo: string) {
   };
 }
 
+/** FakeProvider that emits a tool event on every resume, like a real agent doing work to answer. */
+class ToolyFake extends FakeProvider {
+  async resume(sessionId: string, opts: import('../src/types.js').RunOpts, onEvent?: (e: import('../src/types.js').StepEvent) => void) {
+    onEvent?.({ kind: 'tool', name: 'command', detail: 'grep plan' });
+    return super.resume(sessionId, opts, onEvent);
+  }
+}
+
 describe('Q&A loop', () => {
   it('routes an executor QUESTION to the planner session and resumes the executor with the answer', async () => {
     const repo = repoDir();
@@ -108,6 +116,30 @@ describe('Q&A loop', () => {
     expect(claude.calls[1]).toMatchObject({ type: 'resume', sessionId: 'claude-s1' });
     // round 2 must resume the ROTATED session, not the stale claude-s1
     expect(claude.calls[2]).toMatchObject({ type: 'resume', sessionId: 'claude-s2' });
+  });
+
+  it('the qa target turn streams and persists its tool activity, attributed to the target step', async () => {
+    const repo = repoDir();
+    const db = openDb(':memory:');
+    const claude = new ToolyFake('claude', [
+      { finalText: 'planned', onCall: planWriter(repo) },
+      { finalText: 'the answer' },
+    ]);
+    const codex = new FakeProvider('codex', [
+      { finalText: 'QUESTION: which?' },
+      { finalText: 'done' },
+    ]);
+    const io = makeIO();
+    const engine = new Engine({ db, config: QA_FLOW, providers: { claude, codex }, io });
+    const taskId = await engine.runTask({ flow: 'f', prompt: 'x', repo, tags: [], paths: [] });
+
+    const planStep = db.findStepByRole(taskId, 'plan')!;
+    const toolMsg = db.getMessages(taskId).find((m) => m.content === '⚙ command: grep plan');
+    expect(toolMsg?.step_id).toBe(planStep.id); // persisted, attributed to the TARGET step
+    expect(io.events).toContainEqual({ type: 'message', sender: 'claude', kind: 'output', text: '⚙ command: grep plan', tone: 'tool' });
+    // the answer text is NOT duplicated as an output message
+    expect(db.getMessages(taskId).filter((m) => m.content === 'the answer')).toHaveLength(1); // only the kind:'answer' row
+    expect(io.events).toContainEqual({ type: 'usage', stepIdx: planStep.idx, inputTokens: 10, outputTokens: 5 });
   });
 
   it('aborting at a qa-exhausted gate terminates the task', async () => {

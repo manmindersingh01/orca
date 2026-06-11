@@ -62,6 +62,23 @@ describe('gates', () => {
     expect(db.getTask(taskId).status).toBe('done');
   });
 
+  it('gate feedback emits step running/done around the streamed revision', async () => {
+    const repo = repoDir();
+    const db = openDb(':memory:');
+    const claude = new FakeProvider('claude', [
+      { finalText: 'planned', onCall: planWriter(repo) },
+      { finalText: 'revised' },
+    ]);
+    const codex = new FakeProvider('codex', [{ finalText: 'done' }]);
+    const io = makeIO([{ action: 'answer', text: 'tighten it' }, { action: 'approve' }]);
+    const engine = new Engine({ db, config: GATED, providers: { claude, codex }, io });
+    await engine.runTask({ flow: 'f', prompt: 'x', repo, tags: [], paths: [] });
+
+    const stepEvents = io.events.filter((e) => e.type === 'step' && e.idx === 0).map((e: any) => e.status);
+    // running(initial) done(step) running(feedback) done(feedback)
+    expect(stepEvents).toEqual(['running', 'done', 'running', 'done']);
+  });
+
   it('resumeTask re-offers a gate that was pending when the process died', async () => {
     const repo = repoDir();
     const db = openDb(':memory:');
