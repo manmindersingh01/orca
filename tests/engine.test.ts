@@ -175,6 +175,18 @@ describe('inline flows & snapshots', () => {
     expect(codex.calls[1].prompt).toContain('2. frontend ← YOU');
   });
 
+  it('threads the step sandbox into provider calls', async () => {
+    const repo = repoDir();
+    const db = openDb(':memory:');
+    const flowDef: import('../src/types.js').FlowDef = {
+      steps: [{ role: 'go', provider: 'codex', sandbox: 'danger-full-access' }],
+    };
+    const codex = new FakeProvider('codex', [{ finalText: 'done' }]);
+    const engine = new Engine({ db, config: { flows: {}, rules: [] }, providers: { claude: new FakeProvider('claude', []), codex }, io: makeIO() });
+    await engine.runTask({ flow: '(wizard)', flowDef, prompt: 'x', repo, tags: [], paths: [] });
+    expect(codex.calls[0].sandbox).toBe('danger-full-access');
+  });
+
   it('rejects an inline flow whose qa.ask names a missing/later role', async () => {
     const db = openDb(':memory:');
     const engine = new Engine({ db, config: { flows: {}, rules: [] }, providers: { claude: new FakeProvider('claude', []), codex: new FakeProvider('codex', []) }, io: makeIO() });

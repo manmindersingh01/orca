@@ -153,7 +153,7 @@ export class Engine {
     try {
       const result = await providers[step.provider].resume(
         step.session_id,
-        { prompt: feedbackPrompt(feedback), cwd: task.repo, model: step.model ?? undefined },
+        { prompt: feedbackPrompt(feedback), cwd: task.repo, model: step.model ?? undefined, sandbox: stepDef.sandbox },
         sink,
       );
       const qaResult = await this.qaLoop(task, stepDef, step, result, sink);
@@ -211,7 +211,7 @@ export class Engine {
     const onEvent = this.stepEventSink(task, step);
 
     try {
-      const runOpts = { cwd: task.repo, model: step.model ?? undefined };
+      const runOpts = { cwd: task.repo, model: step.model ?? undefined, sandbox: stepDef.sandbox };
       let result: StepResult;
       if (interrupted) {
         result = await provider.resume(step.session_id!, { ...runOpts, prompt: continuePrompt() }, onEvent);
@@ -308,6 +308,8 @@ export class Engine {
         // the next round from a stale session) and streams/persists the target's
         // tool/thinking/usage activity. skipText: the answer text is stored below
         // as kind 'answer'; a text row here would duplicate it.
+        // The target's own StepDef (and thus its sandbox) isn't at hand here — only
+        // its row — so target resumes use the default sandbox (acceptable v1).
         const ans = await targetProvider.resume(
           target.session_id,
           { prompt: forwardQuestionPrompt(stepDef.role, question, taskDirRel(task.id)), cwd: task.repo, model: target.model ?? undefined },
@@ -340,7 +342,7 @@ export class Engine {
       if (!result.sessionId) throw new Error(`${step.provider} returned no session id; cannot continue the Q&A loop`);
       result = await providers[step.provider].resume(
         result.sessionId,
-        { prompt: answerPrompt(answer), cwd: task.repo, model: step.model ?? undefined },
+        { prompt: answerPrompt(answer), cwd: task.repo, model: step.model ?? undefined, sandbox: stepDef.sandbox },
         onEvent,
       );
       question = extractQuestion(result.finalText);
@@ -378,7 +380,7 @@ export class Engine {
         io.event({ type: 'step', idx, role: stepDef.role, provider: step.provider, model: step.model ?? undefined, status: 'running' });
         result = await providers[step.provider].resume(
           result.sessionId,
-          { prompt: feedbackPrompt(d.text), cwd: task.repo, model: step.model ?? undefined },
+          { prompt: feedbackPrompt(d.text), cwd: task.repo, model: step.model ?? undefined, sandbox: stepDef.sandbox },
           onEvent,
         );
         io.event({ type: 'step', idx, role: stepDef.role, provider: step.provider, model: step.model ?? undefined, status: 'done' });

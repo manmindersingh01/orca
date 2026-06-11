@@ -50,6 +50,15 @@ describe('CodexProvider', () => {
     expect(captured.args).toContain('sandbox_mode="workspace-write"');
   });
 
+  it('passes the sandbox mode through run and resume', async () => {
+    const captured: any = {};
+    await new CodexProvider(fakeSpawn(captured)).run({ prompt: 'x', cwd: '/r', sandbox: 'danger-full-access' });
+    expect(captured.args).toContain('danger-full-access');
+    const captured2: any = {};
+    await new CodexProvider(fakeSpawn(captured2)).resume('id', { prompt: 'y', cwd: '/r', sandbox: 'danger-full-access' });
+    expect(captured2.args).toContain('sandbox_mode="danger-full-access"');
+  });
+
   it('emits error and rejects on turn.failed', async () => {
     const spawn: Spawn = async (_f, _a, opts) => {
       opts.onOutput?.('{"type":"thread.started","thread_id":"t1"}');

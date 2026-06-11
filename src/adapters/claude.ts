@@ -1,6 +1,6 @@
 import { DEFAULT_TIMEOUT_MS, realSpawn } from './spawn.js';
 import type { Spawn } from './spawn.js';
-import type { Provider, RunOpts, StepEvent, StepResult } from '../types.js';
+import type { Provider, RunOpts, SandboxMode, StepEvent, StepResult } from '../types.js';
 
 interface ParseState {
   sessionId: string | null;
@@ -66,20 +66,21 @@ export class ClaudeProvider implements Provider {
   ) {}
 
   // --verbose is REQUIRED for stream-json in print mode (verified 2026-06-10).
-  private flags(model?: string): string[] {
+  // Only danger-full-access maps to a claude flag (bypassPermissions); other sandbox modes are ignored — claude tools are already permission-gated.
+  private flags(model?: string, sandbox?: SandboxMode): string[] {
     return [
       '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
-      '--permission-mode', 'acceptEdits',
+      '--permission-mode', sandbox === 'danger-full-access' ? 'bypassPermissions' : 'acceptEdits',
       ...(model ? ['--model', model] : []),
     ];
   }
 
   run(opts: RunOpts, onEvent?: (e: StepEvent) => void): Promise<StepResult> {
-    return this.exec(['-p', opts.prompt, ...this.flags(opts.model)], opts.cwd, onEvent);
+    return this.exec(['-p', opts.prompt, ...this.flags(opts.model, opts.sandbox)], opts.cwd, onEvent);
   }
 
   resume(sessionId: string, opts: RunOpts, onEvent?: (e: StepEvent) => void): Promise<StepResult> {
-    return this.exec(['-p', '--resume', sessionId, opts.prompt, ...this.flags(opts.model)], opts.cwd, onEvent);
+    return this.exec(['-p', '--resume', sessionId, opts.prompt, ...this.flags(opts.model, opts.sandbox)], opts.cwd, onEvent);
   }
 
   private async exec(args: string[], cwd: string, onEvent?: (e: StepEvent) => void): Promise<StepResult> {

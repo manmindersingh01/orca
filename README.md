@@ -54,6 +54,11 @@ protocol are still appended automatically):
           acceptance criterion. Do not modify src/.
 ```
 
+A codex step can opt into a different sandbox with `sandbox:` — `read-only`,
+`workspace-write` (default), or `danger-full-access` (lets codex install
+packages and bind ports; only for repos you trust). On claude steps,
+`danger-full-access` maps to `--permission-mode bypassPermissions`.
+
 `orca new` builds a one-off flow interactively (steps, providers, models,
 instructions, gates, Q&A) and runs it immediately. Wizard flows are not saved
 to flows.yaml, but every run snapshots its flow into the task record, so

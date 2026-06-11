@@ -38,6 +38,12 @@ describe('parseConfig', () => {
     expect(cfg.rules).toEqual([]);
   });
 
+  it('accepts a per-step sandbox mode and rejects unknown values', () => {
+    const ok = parseConfig('flows:\n  f:\n    steps:\n      - { role: x, provider: codex, sandbox: danger-full-access }\n');
+    expect(ok.flows['f'].steps[0].sandbox).toBe('danger-full-access');
+    expect(() => parseConfig('flows:\n  f:\n    steps:\n      - { role: x, provider: codex, sandbox: yolo }\n')).toThrow();
+  });
+
   it('rejects qa.ask naming a missing role', () => {
     expect(() => parseConfig('flows:\n  f:\n    steps:\n      - { role: execute, provider: codex, qa: { ask: plan, max_rounds: 2 } }\n')).toThrow(/qa.ask "plan"/);
   });
